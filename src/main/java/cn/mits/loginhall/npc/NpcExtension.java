@@ -18,14 +18,11 @@ import net.minestom.server.component.DataComponents;
 import net.minestom.server.network.player.ResolvableProfile;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
@@ -89,7 +86,7 @@ public final class NpcExtension implements LobbyExtension {
                 player.sendMessage(Component.text("已经存在同名 NPC，请先移除旧 NPC。"));
                 return;
             }
-            Instance instance = player.getInstance().orElse(this.lobbyInstance);
+            Instance instance = player.getInstance();
             UUID id = UUID.randomUUID();
             NpcRecord record = new NpcRecord(id, name, player.getPosition());
             this.records.put(id, record);
