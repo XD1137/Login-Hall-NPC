@@ -1,13 +1,14 @@
 plugins { id 'java' }
 
 group = 'cn.mits'
-version = '1.0.0'
+version = '1.1.0'
 
 repositories { mavenCentral() }
 
 dependencies {
-    // Login-Hall supplies Minestom at runtime; keep this extension lightweight.
+    // Login-Hall supplies Minestom at runtime; Gson is bundled for MineSkin API responses.
     compileOnly('net.minestom:minestom:2026.05.17-1.21.11')
+    implementation('com.google.code.gson:gson:2.13.2')
 }
 
 java {
@@ -23,4 +24,7 @@ jar {
     archiveFileName = 'Login-Hall-NPC.jar'
     // The real API is supplied by Login-Hall's parent classloader.
     exclude 'cn/mits/loginhall/api/**'
+    // Bundle Gson so the extension does not depend on Login-Hall's runtime classpath.
+    from { configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) } }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
