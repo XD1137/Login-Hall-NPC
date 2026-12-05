@@ -16,6 +16,7 @@ import net.minestom.server.instance.InstanceContainer;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.component.DataComponents;
 import net.minestom.server.network.player.ResolvableProfile;
+import net.minestom.server.network.player.GameProfile;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -37,7 +38,9 @@ public final class NpcExtension implements LobbyExtension {
 
     private final Path dataFile = Path.of("plugins", "Login-Hall-NPC", "npcs.properties");
     private final BridgeClient bridge = new BridgeClient();
-    private final Map<UUID, NpcRecord> records = new LinkedHashMap<>();
+    private final MineSkinClient mineSkin = new MineSkinClient();
+    private final Map<UUID, String> pendingSkinUrls = new ConcurrentHashMap<>();
+    private final Map<UUID, NpcRecord> records = new ConcurrentHashMap<>();
     private final Map<UUID, Entity> entities = new ConcurrentHashMap<>();
     private Instance lobbyInstance;
     private Command command;
@@ -66,6 +69,7 @@ public final class NpcExtension implements LobbyExtension {
         }
         this.entities.values().forEach(Entity::remove);
         this.entities.clear();
+        this.pendingSkinUrls.clear();
     }
 
     private Command createCommand() {
@@ -75,7 +79,7 @@ public final class NpcExtension implements LobbyExtension {
         var skinArgs = ArgumentType.StringArray("args");
 
         root.setDefaultExecutor((sender, context) -> sender.sendMessage(Component.text(
-                "用法：/npc create <名称>、/npc remove <名称|UUID>、/npc list、/npc tp <名称|UUID>、/npc skin <NPC名称> <正版玩家名|reset>")));
+                "用法：/npc create <名称>、/npc remove <名称|UUID>、/npc list、/npc tp <名称|UUID>、/npc skin <NPC名称> <正版玩家名|reset> 或 /npc skin <NPC名称> url <PNG图片URL>")));
 
         root.addSyntax((sender, context) -> {
             Player player = requireAuthorized(sender);
@@ -109,6 +113,7 @@ public final class NpcExtension implements LobbyExtension {
                 return;
             }
             this.records.remove(record.id());
+            this.pendingSkinUrls.remove(record.id());
             Entity entity = this.entities.remove(record.id());
             if (entity != null) entity.remove();
             save();
@@ -124,7 +129,7 @@ public final class NpcExtension implements LobbyExtension {
             }
             player.sendMessage(Component.text("大厅 NPC（" + this.records.size() + "）："));
             this.records.values().forEach(record -> player.sendMessage(Component.text(
-                    "• " + record.name() + "  [皮肤：" + record.skinUsername() + "]  [" + shortId(record.id()) + "]")));
+                    "• " + record.name() + "  [皮肤：" + skinLabel(record) + "]  [" + shortId(record.id()) + "]")));
         }, ArgumentType.Literal("list"));
 
         root.addSyntax((sender, context) -> {
@@ -148,6 +153,45 @@ public final class NpcExtension implements LobbyExtension {
                 player.sendMessage(Component.text("用法：/npc skin <NPC名称> <正版玩家名|reset>"));
                 return;
             }
+            if (args.length >= 3 && args[args.length - 2].equalsIgnoreCase("url")) {
+                String url = args[args.length - 1];
+                String key = String.join(" ", java.util.Arrays.copyOf(args, args.length - 2)).trim();
+                NpcRecord record = find(key);
+                if (record == null) {
+                    player.sendMessage(Component.text("找不到 NPC：「" + key + "」。"));
+                    return;
+                }
+                try {
+                    MineSkinClient.validateSkinUrl(url);
+                } catch (IllegalArgumentException error) {
+                    player.sendMessage(Component.text("皮肤 URL 无效：" + error.getMessage()));
+                    return;
+                }
+                this.pendingSkinUrls.put(record.id(), url);
+                player.sendMessage(Component.text("正在通过 MineSkin 生成皮肤纹理，请稍候……"));
+                this.mineSkin.generate(url).whenComplete((skin, error) ->
+                        MinecraftServer.getSchedulerManager().scheduleNextTick(() -> {
+                            if (!this.pendingSkinUrls.remove(record.id(), url)) return;
+                            NpcRecord current = this.records.get(record.id());
+                            if (current == null) return;
+                            if (error != null) {
+                                player.sendMessage(Component.text("皮肤生成失败：" + MineSkinClient.rootMessage(error)));
+                                return;
+                            }
+                            NpcRecord updated = new NpcRecord(record.id(), record.name(), record.position(),
+                                    record.skinUsername(), url, skin.value(), skin.signature());
+                            this.records.put(record.id(), updated);
+                            Entity entity = this.entities.get(record.id());
+                            if (entity != null) {
+                                ((MannequinMeta) entity.getEntityMeta()).setProfile(textureProfile(skin.value(), skin.signature()));
+                            }
+                            save();
+                            if (player.isOnline()) player.sendMessage(Component.text(
+                                    "已将 NPC「" + record.name() + "」设置为 URL 自定义皮肤。"));
+                        }));
+                return;
+            }
+
             String skinUsername = args[args.length - 1];
             String key = String.join(" ", java.util.Arrays.copyOf(args, args.length - 1)).trim();
             NpcRecord record = find(key);
@@ -162,16 +206,17 @@ public final class NpcExtension implements LobbyExtension {
                 return;
             }
 
-            NpcRecord updated = new NpcRecord(record.id(), record.name(), record.position(), skinUsername);
+            this.pendingSkinUrls.remove(record.id());
+            NpcRecord updated = new NpcRecord(record.id(), record.name(), record.position(),
+                    skinUsername, null, null, null);
             this.records.put(record.id(), updated);
             Entity entity = this.entities.get(record.id());
             if (entity != null) {
-                MannequinMeta meta = (MannequinMeta) entity.getEntityMeta();
-                meta.setProfile(profile(skinUsername));
+                ((MannequinMeta) entity.getEntityMeta()).setProfile(profile(skinUsername));
             }
             save();
             player.sendMessage(Component.text("已将 NPC「" + record.name() + "」的皮肤设置为 " + skinUsername
-                    + "。皮肤由 Minecraft 客户端根据正版玩家资料解析。"));
+                    + "。"));
         }, ArgumentType.Literal("skin"), skinArgs);
 
         return root;
@@ -209,11 +254,28 @@ public final class NpcExtension implements LobbyExtension {
     private void spawn(NpcRecord record, Instance instance) {
         LivingEntity mannequin = new LivingEntity(EntityType.MANNEQUIN);
         MannequinMeta meta = (MannequinMeta) mannequin.getEntityMeta();
-        meta.setProfile(profile(record.skinUsername()));
+        meta.setProfile(record.skinUrl() != null && record.textureValue() != null
+                ? textureProfile(record.textureValue(), record.textureSignature()) : profile(record.skinUsername()));
         meta.setCustomNameVisible(true);
         meta.setImmovable(true);
         mannequin.set(DataComponents.CUSTOM_NAME, Component.text(record.name()));
         mannequin.setNoGravity(true);
+        if (record.skinUrl() != null && record.textureValue() == null) {
+            this.mineSkin.generate(record.skinUrl()).whenComplete((skin, error) ->
+                    MinecraftServer.getSchedulerManager().scheduleNextTick(() -> {
+                        if (error != null) {
+                            System.err.println(PREFIX + "Could not restore URL skin for " + record.name() + ": " + MineSkinClient.rootMessage(error));
+                            return;
+                        }
+                        NpcRecord current = this.records.get(record.id());
+                        if (current == null || !record.skinUrl().equals(current.skinUrl())) return;
+                        NpcRecord updated = new NpcRecord(record.id(), record.name(), record.position(),
+                                record.skinUsername(), record.skinUrl(), skin.value(), skin.signature());
+                        this.records.put(record.id(), updated);
+                        ((MannequinMeta) mannequin.getEntityMeta()).setProfile(textureProfile(skin.value(), skin.signature()));
+                        save();
+                    }));
+        }
         this.entities.put(record.id(), mannequin);
         mannequin.setInstance(instance, record.position()).whenComplete((ignored, error) -> {
             if (error != null) {
@@ -226,6 +288,15 @@ public final class NpcExtension implements LobbyExtension {
     private static ResolvableProfile profile(String username) {
         // A partial profile asks the Minecraft client to resolve the official account skin.
         return new ResolvableProfile(new ResolvableProfile.Partial(username, null, List.of()));
+    }
+
+    private static ResolvableProfile textureProfile(String value, String signature) {
+        return new ResolvableProfile(new ResolvableProfile.Partial(null, null,
+                List.of(new GameProfile.Property("textures", value, signature))));
+    }
+
+    private static String skinLabel(NpcRecord record) {
+        return record.skinUrl() == null ? record.skinUsername() : "URL 自定义";
     }
 
     private void load() throws IOException {
@@ -260,10 +331,15 @@ public final class NpcExtension implements LobbyExtension {
                 float pitch = Float.parseFloat(value.get("pitch"));
                 String skinUsername = value.getOrDefault("skin", DEFAULT_SKIN);
                 if (!PLAYER_NAME.matcher(skinUsername).matches()) skinUsername = DEFAULT_SKIN;
+                String skinUrl = value.get("skinUrl");
+                String textureValue = value.get("textureValue");
+                String textureSignature = value.get("textureSignature");
+                if (skinUrl != null) MineSkinClient.validateSkinUrl(skinUrl);
+                if (textureValue == null || textureSignature == null) { textureValue = null; textureSignature = null; }
                 if (name == null || name.isBlank() || !Double.isFinite(x) || !Double.isFinite(y)
                         || !Double.isFinite(z) || !Float.isFinite(yaw) || !Float.isFinite(pitch)) continue;
                 this.records.put(entry.getKey(), new NpcRecord(entry.getKey(), name,
-                        new Pos(x, y, z, yaw, pitch), skinUsername));
+                        new Pos(x, y, z, yaw, pitch), skinUsername, skinUrl, textureValue, textureSignature));
             } catch (RuntimeException error) {
                 System.err.println(PREFIX + "Ignoring malformed NPC " + entry.getKey() + ": " + error.getMessage());
             }
@@ -281,12 +357,15 @@ public final class NpcExtension implements LobbyExtension {
             properties.setProperty(prefix + "yaw", Float.toString(record.position().yaw()));
             properties.setProperty(prefix + "pitch", Float.toString(record.position().pitch()));
             properties.setProperty(prefix + "skin", record.skinUsername());
+            if (record.skinUrl() != null) properties.setProperty(prefix + "skinUrl", record.skinUrl());
+            if (record.textureValue() != null) properties.setProperty(prefix + "textureValue", record.textureValue());
+            if (record.textureSignature() != null) properties.setProperty(prefix + "textureSignature", record.textureSignature());
         });
         try {
             Files.createDirectories(this.dataFile.getParent());
             try (var output = Files.newOutputStream(this.dataFile, StandardOpenOption.CREATE,
                     StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
-                properties.store(output, "Login-Hall NPC locations, names and skin usernames");
+                properties.store(output, "Login-Hall NPC locations, names and skin settings");
             }
         } catch (IOException error) {
             System.err.println(PREFIX + "Could not save NPC data: " + error.getMessage());
@@ -297,5 +376,6 @@ public final class NpcExtension implements LobbyExtension {
         return id.toString().substring(0, 8);
     }
 
-    private record NpcRecord(UUID id, String name, Pos position, String skinUsername) { }
+    private record NpcRecord(UUID id, String name, Pos position, String skinUsername,
+                             String skinUrl, String textureValue, String textureSignature) { }
 }
