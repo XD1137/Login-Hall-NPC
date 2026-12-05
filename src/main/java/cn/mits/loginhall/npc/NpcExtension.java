@@ -96,7 +96,7 @@ public final class NpcExtension implements LobbyExtension {
             }
             Instance instance = player.getInstance();
             UUID id = UUID.randomUUID();
-            NpcRecord record = new NpcRecord(id, name, player.getPosition(), DEFAULT_SKIN);
+            NpcRecord record = new NpcRecord(id, name, player.getPosition(), DEFAULT_SKIN, null, null, null);
             this.records.put(id, record);
             spawn(record, instance);
             save();
@@ -150,7 +150,7 @@ public final class NpcExtension implements LobbyExtension {
             if (player == null) return;
             String[] args = context.get(skinArgs);
             if (args.length < 2) {
-                player.sendMessage(Component.text("用法：/npc skin <NPC名称> <正版玩家名|reset>"));
+                player.sendMessage(Component.text("用法：/npc skin <NPC名称> <正版玩家名|reset> 或 /npc skin <NPC名称> url <PNG图片URL>"));
                 return;
             }
             if (args.length >= 3 && args[args.length - 2].equalsIgnoreCase("url")) {
