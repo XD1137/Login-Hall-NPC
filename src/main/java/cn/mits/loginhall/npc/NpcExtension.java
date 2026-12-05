@@ -10,12 +10,12 @@ import net.minestom.server.entity.Entity;
 import net.minestom.server.entity.EntityType;
 import net.minestom.server.entity.LivingEntity;
 import net.minestom.server.entity.Player;
-import net.minestom.server.entity.metadata.other.MannequinMeta;
+import net.minestom.server.entity.metadata.avatar.MannequinMeta;
 import net.minestom.server.instance.Instance;
 import net.minestom.server.instance.InstanceContainer;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.component.DataComponents;
-import net.minestom.server.entity.ResolvableProfile;
+import net.minestom.server.network.player.ResolvableProfile;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
