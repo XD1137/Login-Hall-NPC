@@ -27,10 +27,13 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 public final class NpcExtension implements LobbyExtension {
     private static final String PREFIX = "[Login-Hall-NPC] ";
     private static final int MAX_NAME_LENGTH = 64;
+    private static final String DEFAULT_SKIN = "Steve";
+    private static final Pattern PLAYER_NAME = Pattern.compile("[A-Za-z0-9_]{3,16}");
 
     private final Path dataFile = Path.of("plugins", "Login-Hall-NPC", "npcs.properties");
     private final BridgeClient bridge = new BridgeClient();
@@ -50,7 +53,7 @@ public final class NpcExtension implements LobbyExtension {
         this.command = createCommand();
         MinecraftServer.getCommandManager().register(this.command);
         System.out.println(PREFIX + "Loaded " + this.records.size()
-                + " NPC(s); registered /npc create|remove|list|tp.");
+                + " NPC(s); registered /npc create|remove|list|tp|skin.");
     }
 
     @Override
@@ -69,9 +72,10 @@ public final class NpcExtension implements LobbyExtension {
         Command root = new Command("npc");
         var createName = ArgumentType.StringArray("name");
         var target = ArgumentType.StringArray("target");
+        var skinArgs = ArgumentType.StringArray("args");
 
         root.setDefaultExecutor((sender, context) -> sender.sendMessage(Component.text(
-                "用法：/npc create <名称>、/npc remove <名称|UUID>、/npc list、/npc tp <名称|UUID>")));
+                "用法：/npc create <名称>、/npc remove <名称|UUID>、/npc list、/npc tp <名称|UUID>、/npc skin <NPC名称> <正版玩家名|reset>")));
 
         root.addSyntax((sender, context) -> {
             Player player = requireAuthorized(sender);
@@ -88,7 +92,7 @@ public final class NpcExtension implements LobbyExtension {
             }
             Instance instance = player.getInstance();
             UUID id = UUID.randomUUID();
-            NpcRecord record = new NpcRecord(id, name, player.getPosition());
+            NpcRecord record = new NpcRecord(id, name, player.getPosition(), DEFAULT_SKIN);
             this.records.put(id, record);
             spawn(record, instance);
             save();
@@ -120,7 +124,7 @@ public final class NpcExtension implements LobbyExtension {
             }
             player.sendMessage(Component.text("大厅 NPC（" + this.records.size() + "）："));
             this.records.values().forEach(record -> player.sendMessage(Component.text(
-                    "• " + record.name() + "  [" + shortId(record.id()) + "]")));
+                    "• " + record.name() + "  [皮肤：" + record.skinUsername() + "]  [" + shortId(record.id()) + "]")));
         }, ArgumentType.Literal("list"));
 
         root.addSyntax((sender, context) -> {
@@ -135,6 +139,41 @@ public final class NpcExtension implements LobbyExtension {
             player.teleport(record.position());
             player.sendMessage(Component.text("已传送到 NPC「" + record.name() + "」旁边。"));
         }, ArgumentType.Literal("tp"), target);
+
+        root.addSyntax((sender, context) -> {
+            Player player = requireAuthorized(sender);
+            if (player == null) return;
+            String[] args = context.get(skinArgs);
+            if (args.length < 2) {
+                player.sendMessage(Component.text("用法：/npc skin <NPC名称> <正版玩家名|reset>"));
+                return;
+            }
+            String skinUsername = args[args.length - 1];
+            String key = String.join(" ", java.util.Arrays.copyOf(args, args.length - 1)).trim();
+            NpcRecord record = find(key);
+            if (record == null) {
+                player.sendMessage(Component.text("找不到 NPC：「" + key + "」。"));
+                return;
+            }
+            if (skinUsername.equalsIgnoreCase("reset")) {
+                skinUsername = DEFAULT_SKIN;
+            } else if (!PLAYER_NAME.matcher(skinUsername).matches()) {
+                player.sendMessage(Component.text("正版 Minecraft 玩家名格式无效（只能包含 3-16 位字母、数字和下划线）。"));
+                return;
+            }
+
+            NpcRecord updated = new NpcRecord(record.id(), record.name(), record.position(), skinUsername);
+            this.records.put(record.id(), updated);
+            Entity entity = this.entities.get(record.id());
+            if (entity != null) {
+                MannequinMeta meta = (MannequinMeta) entity.getEntityMeta();
+                meta.setProfile(profile(skinUsername));
+            }
+            save();
+            player.sendMessage(Component.text("已将 NPC「" + record.name() + "」的皮肤设置为 " + skinUsername
+                    + "。皮肤由 Minecraft 客户端根据正版玩家资料解析。"));
+        }, ArgumentType.Literal("skin"), skinArgs);
+
         return root;
     }
 
@@ -170,8 +209,7 @@ public final class NpcExtension implements LobbyExtension {
     private void spawn(NpcRecord record, Instance instance) {
         LivingEntity mannequin = new LivingEntity(EntityType.MANNEQUIN);
         MannequinMeta meta = (MannequinMeta) mannequin.getEntityMeta();
-        meta.setProfile(new ResolvableProfile(
-                new ResolvableProfile.Partial("Steve", null, List.of())));
+        meta.setProfile(profile(record.skinUsername()));
         meta.setCustomNameVisible(true);
         meta.setImmovable(true);
         mannequin.set(DataComponents.CUSTOM_NAME, Component.text(record.name()));
@@ -183,6 +221,11 @@ public final class NpcExtension implements LobbyExtension {
                 System.err.println(PREFIX + "Failed to spawn NPC " + record.name() + ": " + error);
             }
         });
+    }
+
+    private static ResolvableProfile profile(String username) {
+        // A partial profile asks the Minecraft client to resolve the official account skin.
+        return new ResolvableProfile(new ResolvableProfile.Partial(username, null, List.of()));
     }
 
     private void load() throws IOException {
@@ -215,9 +258,12 @@ public final class NpcExtension implements LobbyExtension {
                 double z = Double.parseDouble(value.get("z"));
                 float yaw = Float.parseFloat(value.get("yaw"));
                 float pitch = Float.parseFloat(value.get("pitch"));
+                String skinUsername = value.getOrDefault("skin", DEFAULT_SKIN);
+                if (!PLAYER_NAME.matcher(skinUsername).matches()) skinUsername = DEFAULT_SKIN;
                 if (name == null || name.isBlank() || !Double.isFinite(x) || !Double.isFinite(y)
                         || !Double.isFinite(z) || !Float.isFinite(yaw) || !Float.isFinite(pitch)) continue;
-                this.records.put(entry.getKey(), new NpcRecord(entry.getKey(), name, new Pos(x, y, z, yaw, pitch)));
+                this.records.put(entry.getKey(), new NpcRecord(entry.getKey(), name,
+                        new Pos(x, y, z, yaw, pitch), skinUsername));
             } catch (RuntimeException error) {
                 System.err.println(PREFIX + "Ignoring malformed NPC " + entry.getKey() + ": " + error.getMessage());
             }
@@ -234,12 +280,13 @@ public final class NpcExtension implements LobbyExtension {
             properties.setProperty(prefix + "z", Double.toString(record.position().z()));
             properties.setProperty(prefix + "yaw", Float.toString(record.position().yaw()));
             properties.setProperty(prefix + "pitch", Float.toString(record.position().pitch()));
+            properties.setProperty(prefix + "skin", record.skinUsername());
         });
         try {
             Files.createDirectories(this.dataFile.getParent());
             try (var output = Files.newOutputStream(this.dataFile, StandardOpenOption.CREATE,
                     StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
-                properties.store(output, "Login-Hall NPC locations and names");
+                properties.store(output, "Login-Hall NPC locations, names and skin usernames");
             }
         } catch (IOException error) {
             System.err.println(PREFIX + "Could not save NPC data: " + error.getMessage());
@@ -250,5 +297,5 @@ public final class NpcExtension implements LobbyExtension {
         return id.toString().substring(0, 8);
     }
 
-    private record NpcRecord(UUID id, String name, Pos position) { }
+    private record NpcRecord(UUID id, String name, Pos position, String skinUsername) { }
 }
