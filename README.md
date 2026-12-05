@@ -5,11 +5,11 @@
 ## 功能
 
 - 支持中文 NPC 名称。
-- NPC 位置、名称和皮肤玩家名持久化，重启大厅后自动恢复。
-- 可通过正版 Minecraft 玩家名设置 NPC 皮肤，由 Minecraft 客户端解析对应账号的皮肤资料。
+- NPC 位置、名称、正版皮肤玩家名和 URL 皮肤持久化，重启后自动恢复。
+- 支持正版 Minecraft 玩家名皮肤。
+- 支持通过 PNG 图片 URL 设置自定义皮肤，MineSkin 负责生成 Minecraft 客户端可识别的签名纹理。
 - 原生命令：创建、移除、列表、传送、设置皮肤。
 - 管理命令通过 NekoGate LobbyBridge 校验登录状态与 `loginhall.admintools` 权限。
-- NPC 固定在创建位置，不需要额外的假玩家账号或客户端连接。
 
 ## 构建
 
@@ -23,31 +23,28 @@ gradle clean build
 
 ## 安装
 
-将 JAR 放入：
+将 JAR 放入 `plugins/Login-Hall/extensions/Login-Hall-NPC.jar`。
 
-```
-plugins/Login-Hall/extensions/Login-Hall-NPC.jar
-```
-
-同时确保 NekoGate LobbyBridge 已安装并生成：
-
-```
-plugins/NekoGate/lobby-bridge.properties
-```
+同时确保 NekoGate LobbyBridge 已安装并生成 `plugins/NekoGate/lobby-bridge.properties`。
 
 ## 命令
 
 所有命令均要求执行者已登录 NekoGate，且拥有 `loginhall.admintools` 权限：
 
-- `/npc create <名称>`：在执行者当前位置创建 NPC，名称支持中文和空格。
+- `/npc create <名称>`：在执行者当前位置创建 NPC。
 - `/npc remove <名称|UUID>`：移除 NPC。
-- `/npc list`：列出大厅 NPC 和当前皮肤账号。
+- `/npc list`：列出大厅 NPC 和当前皮肤来源。
 - `/npc tp <名称|UUID>`：传送到 NPC 的创建位置。
-- `/npc skin <NPC名称> <正版玩家名>`：将 NPC 皮肤设置为指定正版 Minecraft 玩家。
+- `/npc skin <NPC名称> <正版玩家名>`：使用正版玩家皮肤。
+- `/npc skin <NPC名称> url <PNG图片URL>`：使用 URL 图片设置自定义皮肤。
 - `/npc skin <NPC名称> reset`：恢复默认 Steve 皮肤。
 
-设置皮肤时，NPC 名称可包含空格，最后一个参数作为玩家名。皮肤通过 Mannequin 的部分玩家资料交由 Minecraft 客户端解析；不需要安装或修改现有玩家 Skin 插件。
+NPC 名称可包含空格；URL 模式中的 `url` 是固定关键字。图片 URL 必须是公网 HTTPS 地址，图片应为 Minecraft 标准皮肤 PNG（64×64，或旧版 64×32）。MineSkin 会校验图片并生成签名纹理，生成过程异步执行，不会阻塞大厅主线程。
+
+### MineSkin API
+
+URL 皮肤通过 MineSkin API 生成 Minecraft 官方客户端可识别的签名纹理。匿名请求受服务端限流；建议在大厅服务进程环境变量中设置 `MINESKIN_API_KEY`。不要把 API Key 写进仓库或公开配置文件。MineSkin 的 API Key 可在 https://account.mineskin.org/keys 获取。
 
 ## 数据
 
-NPC 数据保存在 `plugins/Login-Hall-NPC/npcs.properties`。皮肤账号保存在每个 NPC 的 `skin` 字段。旧版本数据没有该字段时会自动使用 Steve，不需要手动迁移。请勿在大厅运行时手动编辑该文件。
+NPC 数据保存在 `plugins/Login-Hall-NPC/npcs.properties`。URL、生成后的纹理值和签名都会持久化，重启后无需重新生成；旧数据会自动兼容。请勿在大厅运行时手动编辑该文件。
