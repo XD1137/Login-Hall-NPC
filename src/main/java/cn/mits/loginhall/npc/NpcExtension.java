@@ -264,6 +264,9 @@ public final class NpcExtension implements LobbyExtension {
                 ? textureProfile(record.textureValue(), record.textureSignature()) : profile(record.skinUsername()));
         meta.setCustomNameVisible(true);
         meta.setImmovable(true);
+        // Mannequins display the default "NPC" description below their name.
+        // A null description encodes the optional component as absent and hides that label.
+        meta.setDescription(null);
         mannequin.set(DataComponents.CUSTOM_NAME, Component.text(record.name()));
         mannequin.setNoGravity(true);
         if (record.skinUrl() != null && record.textureValue() == null) {
