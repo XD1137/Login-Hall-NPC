@@ -11,6 +11,7 @@ import net.minestom.server.entity.EntityType;
 import net.minestom.server.entity.LivingEntity;
 import net.minestom.server.entity.Player;
 import net.minestom.server.entity.metadata.avatar.MannequinMeta;
+import net.minestom.server.entity.metadata.display.TextDisplayMeta;
 import net.minestom.server.instance.Instance;
 import net.minestom.server.instance.InstanceContainer;
 import net.minestom.server.coordinate.Pos;
@@ -45,6 +46,8 @@ public final class NpcExtension implements LobbyExtension {
     private final Map<UUID, String> pendingSkinUrls = new ConcurrentHashMap<>();
     private final Map<UUID, NpcRecord> records = new ConcurrentHashMap<>();
     private final Map<UUID, Entity> entities = new ConcurrentHashMap<>();
+    private final Map<UUID, List<Entity>> descriptionEntities = new ConcurrentHashMap<>();
+    private final Map<UUID, Instance> entityInstances = new ConcurrentHashMap<>();
     private final Map<String, PermissionSnapshot> permissionCache = new ConcurrentHashMap<>();
     private final java.util.Set<String> pendingPermissionChecks = ConcurrentHashMap.newKeySet();
     private Task permissionRefreshTask;
@@ -75,7 +78,10 @@ public final class NpcExtension implements LobbyExtension {
             this.command = null;
         }
         this.entities.values().forEach(Entity::remove);
+        this.descriptionEntities.values().forEach(list -> list.forEach(Entity::remove));
         this.entities.clear();
+        this.descriptionEntities.clear();
+        this.entityInstances.clear();
         this.pendingSkinUrls.clear();
         if (this.permissionRefreshTask != null) this.permissionRefreshTask.cancel();
         this.permissionCache.clear();
@@ -126,6 +132,9 @@ public final class NpcExtension implements LobbyExtension {
             this.pendingSkinUrls.remove(record.id());
             Entity entity = this.entities.remove(record.id());
             if (entity != null) entity.remove();
+            List<Entity> description = this.descriptionEntities.remove(record.id());
+            if (description != null) description.forEach(Entity::remove);
+            this.entityInstances.remove(record.id());
             save();
             player.sendMessage(Component.text("已移除 NPC「" + record.name() + "」。"));
         }, ArgumentType.Literal("remove"), target);
@@ -320,10 +329,8 @@ public final class NpcExtension implements LobbyExtension {
                 ? textureProfile(record.textureValue(), record.textureSignature()) : profile(record.skinUsername()));
         meta.setCustomNameVisible(true);
         meta.setImmovable(true);
-        // Mannequins display the default "NPC" description below their name.
-        // A null description encodes the optional component as absent and hides that label.
-        meta.setDescription(record.description() == null || record.description().isBlank()
-                ? null : Component.text(record.description()));
+        // Multiline text is rendered by separate Text Display entities.
+        meta.setDescription(null);
         mannequin.set(DataComponents.CUSTOM_NAME, Component.text(record.name()));
         mannequin.setNoGravity(true);
         if (record.skinUrl() != null && record.textureValue() == null) {
@@ -343,12 +350,19 @@ public final class NpcExtension implements LobbyExtension {
                     }));
         }
         this.entities.put(record.id(), mannequin);
+        this.entityInstances.put(record.id(), instance);
         applyViewableRule(record);
         mannequin.setInstance(instance, record.position()).whenComplete((ignored, error) -> {
             if (error != null) {
                 this.entities.remove(record.id(), mannequin);
+                this.entityInstances.remove(record.id(), instance);
                 System.err.println(PREFIX + "Failed to spawn NPC " + record.name() + ": " + error);
+                return;
             }
+            MinecraftServer.getSchedulerManager().scheduleNextTick(() -> {
+                NpcRecord current = this.records.get(record.id());
+                if (current != null) createDescriptionDisplays(current, instance);
+            });
         });
     }
 
