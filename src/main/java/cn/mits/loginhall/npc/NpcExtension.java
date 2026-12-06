@@ -442,6 +442,18 @@ public final class NpcExtension implements LobbyExtension {
             }
             seat.addPassenger(mannequin);
             mannequin.setPose(EntityPose.SITTING);
+
+            // Reassert the passenger relationship after the next metadata cycle.
+            // This avoids the initial spawn packet sequence leaving the mannequin
+            // visually standing until /npc pose is executed again.
+            MinecraftServer.getSchedulerManager().scheduleNextTick(() -> {
+                NpcActionSettings latest = this.actionSettings.getOrDefault(id, NpcActionSettings.DEFAULT);
+                if (this.poseSeats.get(id) != seat || this.entities.get(id) != mannequin
+                        || !latest.pose().equals("sitting")
+                        || seat.getInstance() != mannequin.getInstance()) return;
+                if (mannequin.getVehicle() != seat) seat.addPassenger(mannequin);
+                mannequin.setPose(EntityPose.SITTING);
+            });
         });
     }
 
@@ -556,13 +568,18 @@ public final class NpcExtension implements LobbyExtension {
                 System.err.println(PREFIX + "Failed to spawn NPC " + record.name() + ": " + error);
                 return;
             }
-            MinecraftServer.getSchedulerManager().scheduleNextTick(() -> {
-                NpcRecord current = this.records.get(record.id());
-                if (current != null) {
-                    applyActionSettings(record.id(), this.actionSettings.getOrDefault(record.id(), NpcActionSettings.DEFAULT));
-                    createDescriptionDisplays(current, instance);
-                }
-            });
+            // Entity spawning and the first metadata update are asynchronous. Wait
+            // until the mannequin has been tracked for a couple of ticks before
+            // creating its optional sitting seat and applying the saved pose.
+            MinecraftServer.getSchedulerManager().scheduleNextTick(() ->
+                    MinecraftServer.getSchedulerManager().scheduleNextTick(() -> {
+                        NpcRecord current = this.records.get(record.id());
+                        if (current == null || this.entities.get(record.id()) != mannequin
+                                || mannequin.getInstance() != instance) return;
+                        applyActionSettings(record.id(),
+                                this.actionSettings.getOrDefault(record.id(), NpcActionSettings.DEFAULT));
+                        createDescriptionDisplays(current, instance);
+                    }));
         });
     }
 
