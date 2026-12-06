@@ -235,6 +235,52 @@ public final class NpcExtension implements LobbyExtension {
                     + "。"));
         }, ArgumentType.Literal("skin"), skinArgs);
 
+        root.addSyntax((sender, context) -> {
+            Player player = requireAuthorized(sender);
+            if (player == null) return;
+            NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
+            if (setting == null) { player.sendMessage(Component.text("用法：/npc display <NPC名称> <主标题|副标题>")); return; }
+            String description = setting.value().replace('|', '\\n').trim();
+            if (description.length() > 256 || description.lines().count() > 4) { player.sendMessage(Component.text("显示文字最多 256 个字符、4 行。")); return; }
+            NpcRecord old = setting.record();
+            NpcRecord updated = new NpcRecord(old.id(), old.name(), old.position(), description, old.viewDistance(), old.permission(), old.skinUsername(), old.skinUrl(), old.textureValue(), old.textureSignature());
+            this.records.put(old.id(), updated);
+            refreshEntityDisplay(updated);
+            save();
+            player.sendMessage(Component.text("已更新 NPC「" + old.name() + "」的多行显示文字。"));
+        }, ArgumentType.Literal("display"), target);
+
+        root.addSyntax((sender, context) -> {
+            Player player = requireAuthorized(sender);
+            if (player == null) return;
+            NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
+            if (setting == null) { player.sendMessage(Component.text("用法：/npc distance <NPC名称> <1-128>")); return; }
+            double distance;
+            try { distance = Double.parseDouble(setting.value()); } catch (NumberFormatException error) { player.sendMessage(Component.text("显示距离必须是 1 到 128 之间的数字。")); return; }
+            if (!Double.isFinite(distance) || distance < 1 || distance > 128) { player.sendMessage(Component.text("显示距离必须是 1 到 128 之间的数字。")); return; }
+            NpcRecord old = setting.record();
+            NpcRecord updated = new NpcRecord(old.id(), old.name(), old.position(), old.description(), distance, old.permission(), old.skinUsername(), old.skinUrl(), old.textureValue(), old.textureSignature());
+            this.records.put(old.id(), updated);
+            applyViewableRule(updated);
+            save();
+            player.sendMessage(Component.text("已将 NPC「" + old.name() + "」的显示距离设置为 " + distance + " 格。"));
+        }, ArgumentType.Literal("distance"), target);
+
+        root.addSyntax((sender, context) -> {
+            Player player = requireAuthorized(sender);
+            if (player == null) return;
+            NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
+            if (setting == null) { player.sendMessage(Component.text("用法：/npc permission <NPC名称> <权限节点|none>")); return; }
+            String permission = setting.value().equalsIgnoreCase("none") ? null : setting.value();
+            if (permission != null && !permission.matches("[A-Za-z0-9._-]{1,128}")) { player.sendMessage(Component.text("权限节点格式无效。")); return; }
+            NpcRecord old = setting.record();
+            NpcRecord updated = new NpcRecord(old.id(), old.name(), old.position(), old.description(), old.viewDistance(), permission, old.skinUsername(), old.skinUrl(), old.textureValue(), old.textureSignature());
+            this.records.put(old.id(), updated);
+            applyViewableRule(updated);
+            refreshPermissions();
+            save();
+            player.sendMessage(Component.text(permission == null ? "已将 NPC「" + old.name() + "」设为所有玩家可见。" : "已将 NPC「" + old.name() + "」的可见权限设置为 " + permission + "。"));
+        }, ArgumentType.Literal("permission"), target);
         return root;
     }
 
