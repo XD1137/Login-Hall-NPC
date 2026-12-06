@@ -104,7 +104,7 @@ public final class NpcExtension implements LobbyExtension {
         var skinArgs = ArgumentType.StringArray("args");
 
         root.setDefaultExecutor((sender, context) -> sender.sendMessage(Component.text(
-                "用法：/npc create <名称>、/npc remove <名称|UUID>、/npc list、/npc tp <名称|UUID>、/npc skin <NPC名称> <正版玩家名|reset> 或 /npc skin <NPC名称> url <PNG图片URL>")));
+                "用法：/npc create|remove|list|tp|skin|display|distance|permission|rotate|look|pose|wave|item ...")));
 
         root.addSyntax((sender, context) -> {
             Player player = requireAuthorized(sender);
