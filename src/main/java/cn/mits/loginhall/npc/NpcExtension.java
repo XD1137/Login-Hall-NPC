@@ -106,7 +106,7 @@ public final class NpcExtension implements LobbyExtension {
             }
             Instance instance = player.getInstance();
             UUID id = UUID.randomUUID();
-            NpcRecord record = new NpcRecord(id, name, player.getPosition(), DEFAULT_SKIN, null, null, null);
+            NpcRecord record = new NpcRecord(id, name, player.getPosition(), null, 64, null, DEFAULT_SKIN, null, null, null);
             this.records.put(id, record);
             spawn(record, instance);
             save();
@@ -194,7 +194,7 @@ public final class NpcExtension implements LobbyExtension {
                                 player.sendMessage(Component.text("皮肤生成失败：" + MineSkinClient.rootMessage(error)));
                                 return;
                             }
-                            NpcRecord updated = new NpcRecord(record.id(), record.name(), record.position(),
+                            NpcRecord updated = new NpcRecord(record.id(), record.name(), record.position(), record.description(), record.viewDistance(), record.permission(),
                                     record.skinUsername(), url, skin.value(), skin.signature());
                             this.records.put(record.id(), updated);
                             Entity entity = this.entities.get(record.id());
@@ -223,7 +223,7 @@ public final class NpcExtension implements LobbyExtension {
             }
 
             this.pendingSkinUrls.remove(record.id());
-            NpcRecord updated = new NpcRecord(record.id(), record.name(), record.position(),
+            NpcRecord updated = new NpcRecord(record.id(), record.name(), record.position(), record.description(), record.viewDistance(), record.permission(),
                     skinUsername, null, null, null);
             this.records.put(record.id(), updated);
             Entity entity = this.entities.get(record.id());
@@ -322,8 +322,10 @@ public final class NpcExtension implements LobbyExtension {
         meta.setImmovable(true);
         // Mannequins display the default "NPC" description below their name.
         // A null description encodes the optional component as absent and hides that label.
-        meta.setDescription(null);
+        meta.setDescription(record.description() == null || record.description().isBlank()
+                ? null : Component.text(record.description()));
         mannequin.set(DataComponents.CUSTOM_NAME, Component.text(record.name()));
+        applyViewableRule(record);
         mannequin.setNoGravity(true);
         if (record.skinUrl() != null && record.textureValue() == null) {
             this.mineSkin.generate(record.skinUrl()).whenComplete((skin, error) ->
@@ -334,7 +336,7 @@ public final class NpcExtension implements LobbyExtension {
                         }
                         NpcRecord current = this.records.get(record.id());
                         if (current == null || !record.skinUrl().equals(current.skinUrl())) return;
-                        NpcRecord updated = new NpcRecord(record.id(), record.name(), record.position(),
+                        NpcRecord updated = new NpcRecord(record.id(), record.name(), record.position(), record.description(), record.viewDistance(), record.permission(),
                                 record.skinUsername(), record.skinUrl(), skin.value(), skin.signature());
                         this.records.put(record.id(), updated);
                         ((MannequinMeta) mannequin.getEntityMeta()).setProfile(textureProfile(skin.value(), skin.signature()));
