@@ -8,6 +8,8 @@ import net.minestom.server.command.builder.Command;
 import net.minestom.server.command.builder.arguments.ArgumentType;
 import net.minestom.server.entity.Entity;
 import net.minestom.server.entity.EntityType;
+import net.minestom.server.entity.EntityPose;
+import net.minestom.server.entity.EquipmentSlot;
 import net.minestom.server.entity.LivingEntity;
 import net.minestom.server.entity.Player;
 import net.minestom.server.entity.metadata.avatar.MannequinMeta;
@@ -18,6 +20,8 @@ import net.minestom.server.coordinate.Pos;
 import net.minestom.server.component.DataComponents;
 import net.minestom.server.network.player.ResolvableProfile;
 import net.minestom.server.network.player.GameProfile;
+import net.minestom.server.item.ItemStack;
+import net.minestom.server.item.Material;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -48,9 +52,11 @@ public final class NpcExtension implements LobbyExtension {
     private final Map<UUID, Entity> entities = new ConcurrentHashMap<>();
     private final Map<UUID, List<Entity>> descriptionEntities = new ConcurrentHashMap<>();
     private final Map<UUID, Instance> entityInstances = new ConcurrentHashMap<>();
+    private final Map<UUID, NpcActionSettings> actionSettings = new ConcurrentHashMap<>();
     private final Map<String, PermissionSnapshot> permissionCache = new ConcurrentHashMap<>();
     private final java.util.Set<String> pendingPermissionChecks = ConcurrentHashMap.newKeySet();
     private Task permissionRefreshTask;
+    private Task lookAtTask;
     private Instance lobbyInstance;
     private Command command;
 
@@ -63,6 +69,7 @@ public final class NpcExtension implements LobbyExtension {
         load();
         this.records.values().forEach(this::spawn);
         this.permissionRefreshTask = MinecraftServer.getSchedulerManager().buildTask(this::refreshPermissions).repeat(TaskSchedule.seconds(5)).schedule();
+        this.lookAtTask = MinecraftServer.getSchedulerManager().buildTask(this::updateNpcLookTargets).repeat(TaskSchedule.tick(5)).schedule();
         this.command = createCommand();
         MinecraftServer.getCommandManager().register(this.command);
         System.out.println(PREFIX + "Loaded " + this.records.size()
@@ -84,6 +91,8 @@ public final class NpcExtension implements LobbyExtension {
         this.entityInstances.clear();
         this.pendingSkinUrls.clear();
         if (this.permissionRefreshTask != null) this.permissionRefreshTask.cancel();
+        if (this.lookAtTask != null) this.lookAtTask.cancel();
+        this.actionSettings.clear();
         this.permissionCache.clear();
         this.pendingPermissionChecks.clear();
     }
@@ -290,6 +299,7 @@ public final class NpcExtension implements LobbyExtension {
             save();
             player.sendMessage(Component.text(permission == null ? "已将 NPC「" + old.name() + "」设为所有玩家可见。" : "已将 NPC「" + old.name() + "」的可见权限设置为 " + permission + "。"));
         }, ArgumentType.Literal("permission"), target);
+        registerActionCommands(root, target);
         return root;
     }
 
@@ -427,6 +437,14 @@ public final class NpcExtension implements LobbyExtension {
                 this.records.put(entry.getKey(), new NpcRecord(entry.getKey(), name,
                         new Pos(x, y, z, yaw, pitch), description, viewDistance, permission,
                         skinUsername, skinUrl, textureValue, textureSignature));
+                boolean lookAtPlayers = Boolean.parseBoolean(value.getOrDefault("lookAtPlayers", "false"));
+                double lookRange = Double.parseDouble(value.getOrDefault("lookRange", "8"));
+                if (!Double.isFinite(lookRange) || lookRange < 1 || lookRange > 64) lookRange = 8;
+                String pose = value.getOrDefault("pose", "standing").toLowerCase(java.util.Locale.ROOT);
+                if (!pose.equals("standing") && !pose.equals("sitting")) pose = "standing";
+                String heldItem = value.getOrDefault("heldItem", "minecraft:air");
+                if (Material.fromKey(heldItem) == null) heldItem = "minecraft:air";
+                this.actionSettings.put(entry.getKey(), new NpcActionSettings(lookAtPlayers, lookRange, pose, heldItem));
             } catch (RuntimeException error) {
                 System.err.println(PREFIX + "Ignoring malformed NPC " + entry.getKey() + ": " + error.getMessage());
             }
@@ -450,6 +468,11 @@ public final class NpcExtension implements LobbyExtension {
             if (record.skinUrl() != null) properties.setProperty(prefix + "skinUrl", record.skinUrl());
             if (record.textureValue() != null) properties.setProperty(prefix + "textureValue", record.textureValue());
             if (record.textureSignature() != null) properties.setProperty(prefix + "textureSignature", record.textureSignature());
+            NpcActionSettings actions = this.actionSettings.getOrDefault(record.id(), NpcActionSettings.DEFAULT);
+            properties.setProperty(prefix + "lookAtPlayers", Boolean.toString(actions.lookAtPlayers()));
+            properties.setProperty(prefix + "lookRange", Double.toString(actions.lookRange()));
+            properties.setProperty(prefix + "pose", actions.pose());
+            properties.setProperty(prefix + "heldItem", actions.heldItem());
         });
         try {
             Files.createDirectories(this.dataFile.getParent());
@@ -471,6 +494,9 @@ public final class NpcExtension implements LobbyExtension {
                              String skinUrl, String textureValue, String textureSignature) { }
 
     private record NpcSetting(NpcRecord record, String value) { }
+    private record NpcActionSettings(boolean lookAtPlayers, double lookRange, String pose, String heldItem) {
+        private static final NpcActionSettings DEFAULT = new NpcActionSettings(false, 8, "standing", "minecraft:air");
+    }
     private record PermissionSnapshot(boolean allowed, long checkedAt) { }
 
     private NpcSetting findSetting(String input) {
