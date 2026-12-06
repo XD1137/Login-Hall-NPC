@@ -325,7 +325,6 @@ public final class NpcExtension implements LobbyExtension {
         meta.setDescription(record.description() == null || record.description().isBlank()
                 ? null : Component.text(record.description()));
         mannequin.set(DataComponents.CUSTOM_NAME, Component.text(record.name()));
-        applyViewableRule(record);
         mannequin.setNoGravity(true);
         if (record.skinUrl() != null && record.textureValue() == null) {
             this.mineSkin.generate(record.skinUrl()).whenComplete((skin, error) ->
@@ -344,6 +343,7 @@ public final class NpcExtension implements LobbyExtension {
                     }));
         }
         this.entities.put(record.id(), mannequin);
+        applyViewableRule(record);
         mannequin.setInstance(instance, record.position()).whenComplete((ignored, error) -> {
             if (error != null) {
                 this.entities.remove(record.id(), mannequin);
