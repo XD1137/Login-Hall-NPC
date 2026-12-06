@@ -47,7 +47,7 @@ final class BridgeClient {
                         socket.getOutputStream(), StandardCharsets.UTF_8));
                      BufferedReader reader = new BufferedReader(new java.io.InputStreamReader(
                              socket.getInputStream(), StandardCharsets.UTF_8))) {
-                    writer.write(token + "\t" + name + "\t" + permission);
+                    writer.write(token + "\t" + name + "\t" + encodedPermission);
                     writer.newLine();
                     writer.flush();
                     return "ALLOW".equals(reader.readLine());
