@@ -405,6 +405,11 @@ public final class NpcExtension implements LobbyExtension {
         // relationship, not from EntityPose.SITTING alone. Use an invisible marker
         // armor stand as a seat so Mannequin NPCs visibly sit on the client.
         if (settings.pose().equals("sitting")) {
+            // Apply the pose before the entity is spawned as well as when the
+            // action is re-applied later. This ensures the first metadata packet
+            // already contains SITTING; the passenger relationship is established
+            // separately once the mannequin has an instance.
+            living.setPose(EntityPose.SITTING);
             ensureSittingSeat(id);
         } else {
             removeSittingSeat(id);
