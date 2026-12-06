@@ -159,7 +159,7 @@ public final class NpcExtension implements LobbyExtension {
             // from the preceding text so Chinese and multi-word NPC names remain intact.
             String joinedArgs = String.join(" ", args).trim();
             int urlSeparator = joinedArgs.toLowerCase(java.util.Locale.ROOT).lastIndexOf(" url ");
-            if (urlSeparator > 0 && args[args.length - 1].matches("https?://\\\\S+")) {
+            if (urlSeparator > 0 && args[args.length - 1].matches("https?://\\S+")) {
                 String key = joinedArgs.substring(0, urlSeparator).trim();
                 String url = args[args.length - 1];
                 NpcRecord record = find(key);
