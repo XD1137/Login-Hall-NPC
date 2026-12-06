@@ -240,7 +240,7 @@ public final class NpcExtension implements LobbyExtension {
             if (player == null) return;
             NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
             if (setting == null) { player.sendMessage(Component.text("用法：/npc display <NPC名称> <主标题|副标题>")); return; }
-            String description = setting.value().replace('|', '\\n').trim();
+            String description = setting.value().replace('|', '\n').trim();
             if (description.length() > 256 || description.lines().count() > 4) { player.sendMessage(Component.text("显示文字最多 256 个字符、4 行。")); return; }
             NpcRecord old = setting.record();
             NpcRecord updated = new NpcRecord(old.id(), old.name(), old.position(), description, old.viewDistance(), old.permission(), old.skinUsername(), old.skinUrl(), old.textureValue(), old.textureSignature());
