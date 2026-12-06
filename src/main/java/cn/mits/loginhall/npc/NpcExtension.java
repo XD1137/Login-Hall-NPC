@@ -349,7 +349,7 @@ public final class NpcExtension implements LobbyExtension {
             Player player = requireAuthorized(sender);
             if (player == null) return;
             NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
-            if (setting == null) { player.sendMessage(Component.text("用法：/npc pose <NPC名称> <standing|sitting>")); return; }
+            if (setting == null) { player.sendMessage(Component.text("用法：/npc pose <NPC名称> <standing|crouching>（sit/sitting 为蹲姿兼容别名）")); return; }
             String pose = setting.value().toLowerCase(java.util.Locale.ROOT);
             if (pose.equals("sit") || pose.equals("sitting")) pose = "crouching";
             if (pose.equals("stand")) pose = "standing";
