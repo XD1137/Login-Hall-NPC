@@ -28,6 +28,9 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletableFuture;
+import net.minestom.server.timer.Task;
+import net.minestom.server.timer.TaskSchedule;
 import java.util.regex.Pattern;
 
 public final class NpcExtension implements LobbyExtension {
@@ -42,6 +45,9 @@ public final class NpcExtension implements LobbyExtension {
     private final Map<UUID, String> pendingSkinUrls = new ConcurrentHashMap<>();
     private final Map<UUID, NpcRecord> records = new ConcurrentHashMap<>();
     private final Map<UUID, Entity> entities = new ConcurrentHashMap<>();
+    private final Map<String, PermissionSnapshot> permissionCache = new ConcurrentHashMap<>();
+    private final java.util.Set<String> pendingPermissionChecks = ConcurrentHashMap.newKeySet();
+    private Task permissionRefreshTask;
     private Instance lobbyInstance;
     private Command command;
 
@@ -53,6 +59,7 @@ public final class NpcExtension implements LobbyExtension {
                         "No Login-Hall InstanceContainer is registered; cannot spawn lobby NPCs."));
         load();
         this.records.values().forEach(this::spawn);
+        this.permissionRefreshTask = MinecraftServer.getSchedulerManager().buildTask(this::refreshPermissions).repeat(TaskSchedule.seconds(5)).schedule();
         this.command = createCommand();
         MinecraftServer.getCommandManager().register(this.command);
         System.out.println(PREFIX + "Loaded " + this.records.size()
@@ -70,6 +77,9 @@ public final class NpcExtension implements LobbyExtension {
         this.entities.values().forEach(Entity::remove);
         this.entities.clear();
         this.pendingSkinUrls.clear();
+        if (this.permissionRefreshTask != null) this.permissionRefreshTask.cancel();
+        this.permissionCache.clear();
+        this.pendingPermissionChecks.clear();
     }
 
     private Command createCommand() {
