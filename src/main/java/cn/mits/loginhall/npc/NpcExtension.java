@@ -13,7 +13,6 @@ import net.minestom.server.entity.EquipmentSlot;
 import net.minestom.server.entity.LivingEntity;
 import net.minestom.server.entity.Player;
 import net.minestom.server.entity.metadata.avatar.MannequinMeta;
-import net.minestom.server.entity.metadata.other.ArmorStandMeta;
 import net.minestom.server.entity.metadata.display.TextDisplayMeta;
 import net.minestom.server.instance.Instance;
 import net.minestom.server.instance.InstanceContainer;
@@ -51,7 +50,6 @@ public final class NpcExtension implements LobbyExtension {
     private final Map<UUID, String> pendingSkinUrls = new ConcurrentHashMap<>();
     private final Map<UUID, NpcRecord> records = new ConcurrentHashMap<>();
     private final Map<UUID, Entity> entities = new ConcurrentHashMap<>();
-    private final Map<UUID, Entity> poseSeats = new ConcurrentHashMap<>();
     private final Map<UUID, List<Entity>> descriptionEntities = new ConcurrentHashMap<>();
     private final Map<UUID, Instance> entityInstances = new ConcurrentHashMap<>();
     private final Map<UUID, NpcActionSettings> actionSettings = new ConcurrentHashMap<>();
@@ -86,8 +84,6 @@ public final class NpcExtension implements LobbyExtension {
             if (registered != null) manager.unregister(registered);
             this.command = null;
         }
-        this.poseSeats.values().forEach(Entity::remove);
-        this.poseSeats.clear();
         this.entities.values().forEach(Entity::remove);
         this.descriptionEntities.values().forEach(list -> list.forEach(Entity::remove));
         this.entities.clear();
@@ -143,7 +139,6 @@ public final class NpcExtension implements LobbyExtension {
             }
             this.records.remove(record.id());
             this.pendingSkinUrls.remove(record.id());
-            removeSittingSeat(record.id());
             Entity entity = this.entities.remove(record.id());
             if (entity != null) entity.remove();
             List<Entity> description = this.descriptionEntities.remove(record.id());
@@ -356,15 +351,17 @@ public final class NpcExtension implements LobbyExtension {
             NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
             if (setting == null) { player.sendMessage(Component.text("用法：/npc pose <NPC名称> <standing|sitting>")); return; }
             String pose = setting.value().toLowerCase(java.util.Locale.ROOT);
-            if (pose.equals("sit")) pose = "sitting";
+            if (pose.equals("sit") || pose.equals("sitting")) pose = "crouching";
             if (pose.equals("stand")) pose = "standing";
-            if (!pose.equals("standing") && !pose.equals("sitting")) { player.sendMessage(Component.text("姿态仅支持 standing 或 sitting。")); return; }
+            if (!pose.equals("standing") && !pose.equals("crouching")) { player.sendMessage(Component.text("姿态仅支持 standing 或 crouching（蹲姿）。Mannequin 不支持原生 sitting 坐姿。")); return; }
             NpcActionSettings old = this.actionSettings.getOrDefault(setting.record().id(), NpcActionSettings.DEFAULT);
             NpcActionSettings updated = new NpcActionSettings(old.lookAtPlayers(), old.lookRange(), pose, old.heldItem());
             this.actionSettings.put(setting.record().id(), updated);
             applyActionSettings(setting.record().id(), updated);
             save();
-            player.sendMessage(Component.text("已将 NPC「" + setting.record().name() + "」设置为 " + pose + " 姿态。"));
+            player.sendMessage(Component.text(pose.equals("crouching")
+                    ? "已将 NPC「" + setting.record().name() + "」设置为蹲姿（Mannequin 不支持真正坐姿）。"
+                    : "已将 NPC「" + setting.record().name() + "」设置为站立姿态。"));
         }, ArgumentType.Literal("pose"), target);
 
         root.addSyntax((sender, context) -> {
@@ -401,66 +398,13 @@ public final class NpcExtension implements LobbyExtension {
         Entity entity = this.entities.get(id);
         if (!(entity instanceof LivingEntity living)) return;
 
-        // The vanilla player renderer derives its seated model from the passenger
-        // relationship, not from EntityPose.SITTING alone. Use an invisible marker
-        // armor stand as a seat so Mannequin NPCs visibly sit on the client.
-        if (settings.pose().equals("sitting")) {
-            ensureSittingSeat(id);
-        } else {
-            removeSittingSeat(id);
-            living.setPose(EntityPose.STANDING);
-        }
+        // Minecraft 1.21.11 Mannequins only accept standing, crouching,
+        // swimming, fall-flying and sleeping. There is no sitting pose.
+        // Keep the legacy "sitting"/"sit" command as a crouching approximation.
+        living.setPose(settings.pose().equals("crouching") ? EntityPose.CROUCHING : EntityPose.STANDING);
 
         Material material = Material.fromKey(settings.heldItem());
         living.setEquipment(EquipmentSlot.MAIN_HAND, material == null ? ItemStack.AIR : ItemStack.of(material));
-    }
-
-    private void ensureSittingSeat(UUID id) {
-        Entity mannequin = this.entities.get(id);
-        if (mannequin == null || mannequin.getInstance() == null || this.poseSeats.containsKey(id)) return;
-
-        Entity seat = new Entity(EntityType.ARMOR_STAND);
-        ArmorStandMeta meta = (ArmorStandMeta) seat.getEntityMeta();
-        meta.setMarker(true);
-        seat.setInvisible(true);
-        seat.setNoGravity(true);
-        seat.setHasPhysics(false);
-        this.poseSeats.put(id, seat);
-
-        seat.setInstance(mannequin.getInstance(), mannequin.getPosition()).whenComplete((ignored, error) -> {
-            if (error != null) {
-                this.poseSeats.remove(id, seat);
-                System.err.println(PREFIX + "Failed to create sitting seat for NPC " + id + ": " + error);
-                return;
-            }
-            NpcActionSettings current = this.actionSettings.getOrDefault(id, NpcActionSettings.DEFAULT);
-            if (this.poseSeats.get(id) != seat || this.entities.get(id) != mannequin
-                    || !current.pose().equals("sitting")) {
-                this.poseSeats.remove(id, seat);
-                seat.remove();
-                return;
-            }
-            seat.addPassenger(mannequin);
-            mannequin.setPose(EntityPose.SITTING);
-        });
-    }
-
-    private void removeSittingSeat(UUID id) {
-        Entity seat = this.poseSeats.remove(id);
-        Entity mannequin = this.entities.get(id);
-        if (seat != null) {
-            if (mannequin != null && seat.getInstance() != null && mannequin.getVehicle() == seat) {
-                seat.removePassenger(mannequin);
-            }
-            seat.remove();
-        }
-        if (mannequin != null) {
-            mannequin.setPose(EntityPose.STANDING);
-            NpcRecord record = this.records.get(id);
-            if (record != null && mannequin.getInstance() != null) {
-                mannequin.teleport(record.position());
-            }
-        }
     }
 
     private void updateNpcLookTargets() {
