@@ -401,7 +401,9 @@ public final class NpcExtension implements LobbyExtension {
         // Minecraft 1.21.11 Mannequins only accept standing, crouching,
         // swimming, fall-flying and sleeping. There is no sitting pose.
         // Keep the legacy "sitting"/"sit" command as a crouching approximation.
-        living.setPose(settings.pose().equals("crouching") ? EntityPose.CROUCHING : EntityPose.STANDING);
+        String pose = settings.pose();
+        living.setPose(pose.equals("crouching") || pose.equals("sitting") || pose.equals("sit")
+                ? EntityPose.CROUCHING : EntityPose.STANDING);
 
         Material material = Material.fromKey(settings.heldItem());
         living.setEquipment(EquipmentSlot.MAIN_HAND, material == null ? ItemStack.AIR : ItemStack.of(material));
