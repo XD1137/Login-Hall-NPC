@@ -8,6 +8,8 @@ import net.minestom.server.command.builder.Command;
 import net.minestom.server.command.builder.arguments.ArgumentType;
 import net.minestom.server.entity.Entity;
 import net.minestom.server.entity.EntityType;
+import net.minestom.server.entity.EntityPose;
+import net.minestom.server.entity.EquipmentSlot;
 import net.minestom.server.entity.LivingEntity;
 import net.minestom.server.entity.Player;
 import net.minestom.server.entity.metadata.avatar.MannequinMeta;
@@ -18,6 +20,8 @@ import net.minestom.server.coordinate.Pos;
 import net.minestom.server.component.DataComponents;
 import net.minestom.server.network.player.ResolvableProfile;
 import net.minestom.server.network.player.GameProfile;
+import net.minestom.server.item.ItemStack;
+import net.minestom.server.item.Material;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -48,9 +52,11 @@ public final class NpcExtension implements LobbyExtension {
     private final Map<UUID, Entity> entities = new ConcurrentHashMap<>();
     private final Map<UUID, List<Entity>> descriptionEntities = new ConcurrentHashMap<>();
     private final Map<UUID, Instance> entityInstances = new ConcurrentHashMap<>();
+    private final Map<UUID, NpcActionSettings> actionSettings = new ConcurrentHashMap<>();
     private final Map<String, PermissionSnapshot> permissionCache = new ConcurrentHashMap<>();
     private final java.util.Set<String> pendingPermissionChecks = ConcurrentHashMap.newKeySet();
     private Task permissionRefreshTask;
+    private Task lookAtTask;
     private Instance lobbyInstance;
     private Command command;
 
@@ -63,6 +69,7 @@ public final class NpcExtension implements LobbyExtension {
         load();
         this.records.values().forEach(this::spawn);
         this.permissionRefreshTask = MinecraftServer.getSchedulerManager().buildTask(this::refreshPermissions).repeat(TaskSchedule.seconds(5)).schedule();
+        this.lookAtTask = MinecraftServer.getSchedulerManager().buildTask(this::updateNpcLookTargets).repeat(TaskSchedule.tick(5)).schedule();
         this.command = createCommand();
         MinecraftServer.getCommandManager().register(this.command);
         System.out.println(PREFIX + "Loaded " + this.records.size()
@@ -84,6 +91,8 @@ public final class NpcExtension implements LobbyExtension {
         this.entityInstances.clear();
         this.pendingSkinUrls.clear();
         if (this.permissionRefreshTask != null) this.permissionRefreshTask.cancel();
+        if (this.lookAtTask != null) this.lookAtTask.cancel();
+        this.actionSettings.clear();
         this.permissionCache.clear();
         this.pendingPermissionChecks.clear();
     }
@@ -95,7 +104,7 @@ public final class NpcExtension implements LobbyExtension {
         var skinArgs = ArgumentType.StringArray("args");
 
         root.setDefaultExecutor((sender, context) -> sender.sendMessage(Component.text(
-                "用法：/npc create <名称>、/npc remove <名称|UUID>、/npc list、/npc tp <名称|UUID>、/npc skin <NPC名称> <正版玩家名|reset> 或 /npc skin <NPC名称> url <PNG图片URL>")));
+                "用法：/npc create|remove|list|tp|skin|display|distance|permission|rotate|look|pose|wave|item ...")));
 
         root.addSyntax((sender, context) -> {
             Player player = requireAuthorized(sender);
@@ -135,6 +144,7 @@ public final class NpcExtension implements LobbyExtension {
             List<Entity> description = this.descriptionEntities.remove(record.id());
             if (description != null) description.forEach(Entity::remove);
             this.entityInstances.remove(record.id());
+            this.actionSettings.remove(record.id());
             save();
             player.sendMessage(Component.text("已移除 NPC「" + record.name() + "」。"));
         }, ArgumentType.Literal("remove"), target);
@@ -290,7 +300,130 @@ public final class NpcExtension implements LobbyExtension {
             save();
             player.sendMessage(Component.text(permission == null ? "已将 NPC「" + old.name() + "」设为所有玩家可见。" : "已将 NPC「" + old.name() + "」的可见权限设置为 " + permission + "。"));
         }, ArgumentType.Literal("permission"), target);
+        registerActionCommands(root, target);
         return root;
+    }
+
+    private void registerActionCommands(Command root, net.minestom.server.command.builder.arguments.ArgumentStringArray target) {
+        root.addSyntax((sender, context) -> {
+            Player player = requireAuthorized(sender);
+            if (player == null) return;
+            NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
+            if (setting == null) { player.sendMessage(Component.text("用法：/npc rotate <NPC名称> <-180~180>")); return; }
+            float yaw;
+            try { yaw = Float.parseFloat(setting.value()); }
+            catch (NumberFormatException error) { player.sendMessage(Component.text("朝向必须是 -180 到 180 之间的数字。")); return; }
+            if (!Float.isFinite(yaw) || yaw < -180 || yaw > 180) { player.sendMessage(Component.text("朝向必须是 -180 到 180 之间的数字。")); return; }
+            NpcRecord old = setting.record();
+            Pos position = new Pos(old.position().x(), old.position().y(), old.position().z(), yaw, old.position().pitch());
+            NpcRecord updated = new NpcRecord(old.id(), old.name(), position, old.description(), old.viewDistance(), old.permission(), old.skinUsername(), old.skinUrl(), old.textureValue(), old.textureSignature());
+            this.records.put(old.id(), updated);
+            Entity entity = this.entities.get(old.id());
+            if (entity != null) entity.setView(yaw, position.pitch());
+            save();
+            player.sendMessage(Component.text("已调整 NPC「" + old.name() + "」的朝向。"));
+        }, ArgumentType.Literal("rotate"), target);
+
+        root.addSyntax((sender, context) -> {
+            Player player = requireAuthorized(sender);
+            if (player == null) return;
+            NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
+            if (setting == null) { player.sendMessage(Component.text("用法：/npc look <NPC名称> <on|off> [1-64格]")); return; }
+            String[] args = setting.value().split("\\s+", 2);
+            boolean enabled = args[0].equalsIgnoreCase("on");
+            if (!enabled && !args[0].equalsIgnoreCase("off")) { player.sendMessage(Component.text("请使用 on 或 off。")); return; }
+            NpcActionSettings old = this.actionSettings.getOrDefault(setting.record().id(), NpcActionSettings.DEFAULT);
+            double range = old.lookRange();
+            if (args.length > 1) {
+                try { range = Double.parseDouble(args[1]); }
+                catch (NumberFormatException error) { player.sendMessage(Component.text("注视距离必须是 1 到 64 格。")); return; }
+            }
+            if (!Double.isFinite(range) || range < 1 || range > 64) { player.sendMessage(Component.text("注视距离必须是 1 到 64 格。")); return; }
+            NpcActionSettings updated = new NpcActionSettings(enabled, range, old.pose(), old.heldItem());
+            this.actionSettings.put(setting.record().id(), updated);
+            save();
+            player.sendMessage(Component.text(enabled ? "已开启 NPC「" + setting.record().name() + "」自动注视玩家。" : "已关闭 NPC「" + setting.record().name() + "」自动注视。"));
+        }, ArgumentType.Literal("look"), target);
+
+        root.addSyntax((sender, context) -> {
+            Player player = requireAuthorized(sender);
+            if (player == null) return;
+            NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
+            if (setting == null) { player.sendMessage(Component.text("用法：/npc pose <NPC名称> <standing|sitting>")); return; }
+            String pose = setting.value().toLowerCase(java.util.Locale.ROOT);
+            if (pose.equals("sit")) pose = "sitting";
+            if (pose.equals("stand")) pose = "standing";
+            if (!pose.equals("standing") && !pose.equals("sitting")) { player.sendMessage(Component.text("姿态仅支持 standing 或 sitting。")); return; }
+            NpcActionSettings old = this.actionSettings.getOrDefault(setting.record().id(), NpcActionSettings.DEFAULT);
+            NpcActionSettings updated = new NpcActionSettings(old.lookAtPlayers(), old.lookRange(), pose, old.heldItem());
+            this.actionSettings.put(setting.record().id(), updated);
+            applyActionSettings(setting.record().id(), updated);
+            save();
+            player.sendMessage(Component.text("已将 NPC「" + setting.record().name() + "」设置为 " + pose + " 姿态。"));
+        }, ArgumentType.Literal("pose"), target);
+
+        root.addSyntax((sender, context) -> {
+            Player player = requireAuthorized(sender);
+            if (player == null) return;
+            NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
+            if (setting == null) { player.sendMessage(Component.text("用法：/npc item <NPC名称> <物品ID|none>")); return; }
+            String itemId = setting.value().equalsIgnoreCase("none") ? "minecraft:air" : setting.value().toLowerCase(java.util.Locale.ROOT);
+            if (!itemId.contains(":")) itemId = "minecraft:" + itemId;
+            Material material = Material.fromKey(itemId);
+            if (material == null) { player.sendMessage(Component.text("找不到物品：「" + itemId + "」。请使用 minecraft:stick 这样的物品 ID。")); return; }
+            NpcActionSettings old = this.actionSettings.getOrDefault(setting.record().id(), NpcActionSettings.DEFAULT);
+            NpcActionSettings updated = new NpcActionSettings(old.lookAtPlayers(), old.lookRange(), old.pose(), itemId);
+            this.actionSettings.put(setting.record().id(), updated);
+            applyActionSettings(setting.record().id(), updated);
+            save();
+            player.sendMessage(Component.text(itemId.equals("minecraft:air") ? "已清空 NPC 手持物品。" : "已设置 NPC「" + setting.record().name() + "」手持 " + itemId + "。"));
+        }, ArgumentType.Literal("item"), target);
+
+        root.addSyntax((sender, context) -> {
+            Player player = requireAuthorized(sender);
+            if (player == null) return;
+            String key = String.join(" ", context.get(target)).trim();
+            NpcRecord record = find(key);
+            if (record == null) { player.sendMessage(Component.text("找不到 NPC：「" + key + "」。")); return; }
+            Entity entity = this.entities.get(record.id());
+            if (!(entity instanceof LivingEntity living)) { player.sendMessage(Component.text("NPC 尚未就绪。")); return; }
+            living.swingMainHand();
+            player.sendMessage(Component.text("已让 NPC「" + record.name() + "」挥手。"));
+        }, ArgumentType.Literal("wave"), target);
+    }
+
+    private void applyActionSettings(UUID id, NpcActionSettings settings) {
+        Entity entity = this.entities.get(id);
+        if (!(entity instanceof LivingEntity living)) return;
+        living.setPose(settings.pose().equals("sitting") ? EntityPose.SITTING : EntityPose.STANDING);
+        Material material = Material.fromKey(settings.heldItem());
+        living.setEquipment(EquipmentSlot.MAIN_HAND, material == null ? ItemStack.AIR : ItemStack.of(material));
+    }
+
+    private void updateNpcLookTargets() {
+        List<Player> players = MinecraftServer.getConnectionManager().getOnlinePlayers().stream()
+                .filter(Player::isOnline).toList();
+        for (var entry : this.actionSettings.entrySet()) {
+            NpcActionSettings settings = entry.getValue();
+            if (!settings.lookAtPlayers()) continue;
+            Entity entity = this.entities.get(entry.getKey());
+            if (entity == null) continue;
+            Player nearest = null;
+            double nearestDistance = settings.lookRange() * settings.lookRange();
+            for (Player candidate : players) {
+                if (candidate.getInstance() != entity.getInstance()) continue;
+                double distance = entity.getDistanceSquared(candidate);
+                if (distance <= nearestDistance) {
+                    nearestDistance = distance;
+                    nearest = candidate;
+                }
+            }
+            if (nearest == null) continue;
+            double dx = nearest.getPosition().x() - entity.getPosition().x();
+            double dz = nearest.getPosition().z() - entity.getPosition().z();
+            float yaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
+            entity.setView(yaw, entity.getPosition().pitch());
+        }
     }
 
     private Player requireAuthorized(CommandSender sender) {
@@ -351,6 +484,7 @@ public final class NpcExtension implements LobbyExtension {
         }
         this.entities.put(record.id(), mannequin);
         this.entityInstances.put(record.id(), instance);
+        applyActionSettings(record.id(), this.actionSettings.getOrDefault(record.id(), NpcActionSettings.DEFAULT));
         applyViewableRule(record);
         mannequin.setInstance(instance, record.position()).whenComplete((ignored, error) -> {
             if (error != null) {
@@ -427,6 +561,14 @@ public final class NpcExtension implements LobbyExtension {
                 this.records.put(entry.getKey(), new NpcRecord(entry.getKey(), name,
                         new Pos(x, y, z, yaw, pitch), description, viewDistance, permission,
                         skinUsername, skinUrl, textureValue, textureSignature));
+                boolean lookAtPlayers = Boolean.parseBoolean(value.getOrDefault("lookAtPlayers", "false"));
+                double lookRange = Double.parseDouble(value.getOrDefault("lookRange", "8"));
+                if (!Double.isFinite(lookRange) || lookRange < 1 || lookRange > 64) lookRange = 8;
+                String pose = value.getOrDefault("pose", "standing").toLowerCase(java.util.Locale.ROOT);
+                if (!pose.equals("standing") && !pose.equals("sitting")) pose = "standing";
+                String heldItem = value.getOrDefault("heldItem", "minecraft:air");
+                if (Material.fromKey(heldItem) == null) heldItem = "minecraft:air";
+                this.actionSettings.put(entry.getKey(), new NpcActionSettings(lookAtPlayers, lookRange, pose, heldItem));
             } catch (RuntimeException error) {
                 System.err.println(PREFIX + "Ignoring malformed NPC " + entry.getKey() + ": " + error.getMessage());
             }
@@ -450,6 +592,11 @@ public final class NpcExtension implements LobbyExtension {
             if (record.skinUrl() != null) properties.setProperty(prefix + "skinUrl", record.skinUrl());
             if (record.textureValue() != null) properties.setProperty(prefix + "textureValue", record.textureValue());
             if (record.textureSignature() != null) properties.setProperty(prefix + "textureSignature", record.textureSignature());
+            NpcActionSettings actions = this.actionSettings.getOrDefault(record.id(), NpcActionSettings.DEFAULT);
+            properties.setProperty(prefix + "lookAtPlayers", Boolean.toString(actions.lookAtPlayers()));
+            properties.setProperty(prefix + "lookRange", Double.toString(actions.lookRange()));
+            properties.setProperty(prefix + "pose", actions.pose());
+            properties.setProperty(prefix + "heldItem", actions.heldItem());
         });
         try {
             Files.createDirectories(this.dataFile.getParent());
@@ -471,6 +618,9 @@ public final class NpcExtension implements LobbyExtension {
                              String skinUrl, String textureValue, String textureSignature) { }
 
     private record NpcSetting(NpcRecord record, String value) { }
+    private record NpcActionSettings(boolean lookAtPlayers, double lookRange, String pose, String heldItem) {
+        private static final NpcActionSettings DEFAULT = new NpcActionSettings(false, 8, "standing", "minecraft:air");
+    }
     private record PermissionSnapshot(boolean allowed, long checkedAt) { }
 
     private NpcSetting findSetting(String input) {
