@@ -396,6 +396,11 @@ public final class NpcExtension implements LobbyExtension {
                 double z = Double.parseDouble(value.get("z"));
                 float yaw = Float.parseFloat(value.get("yaw"));
                 float pitch = Float.parseFloat(value.get("pitch"));
+                String description = value.get("description");
+                double viewDistance = Double.parseDouble(value.getOrDefault("viewDistance", "64"));
+                if (!Double.isFinite(viewDistance) || viewDistance < 1 || viewDistance > 128) viewDistance = 64;
+                String permission = value.get("permission");
+                if (permission != null && !permission.matches("[A-Za-z0-9._-]{1,128}")) permission = null;
                 String skinUsername = value.getOrDefault("skin", DEFAULT_SKIN);
                 if (!PLAYER_NAME.matcher(skinUsername).matches()) skinUsername = DEFAULT_SKIN;
                 String skinUrl = value.get("skinUrl");
@@ -406,7 +411,8 @@ public final class NpcExtension implements LobbyExtension {
                 if (name == null || name.isBlank() || !Double.isFinite(x) || !Double.isFinite(y)
                         || !Double.isFinite(z) || !Float.isFinite(yaw) || !Float.isFinite(pitch)) continue;
                 this.records.put(entry.getKey(), new NpcRecord(entry.getKey(), name,
-                        new Pos(x, y, z, yaw, pitch), skinUsername, skinUrl, textureValue, textureSignature));
+                        new Pos(x, y, z, yaw, pitch), description, viewDistance, permission,
+                        skinUsername, skinUrl, textureValue, textureSignature));
             } catch (RuntimeException error) {
                 System.err.println(PREFIX + "Ignoring malformed NPC " + entry.getKey() + ": " + error.getMessage());
             }
@@ -423,6 +429,9 @@ public final class NpcExtension implements LobbyExtension {
             properties.setProperty(prefix + "z", Double.toString(record.position().z()));
             properties.setProperty(prefix + "yaw", Float.toString(record.position().yaw()));
             properties.setProperty(prefix + "pitch", Float.toString(record.position().pitch()));
+            if (record.description() != null) properties.setProperty(prefix + "description", record.description());
+            properties.setProperty(prefix + "viewDistance", Double.toString(record.viewDistance()));
+            if (record.permission() != null) properties.setProperty(prefix + "permission", record.permission());
             properties.setProperty(prefix + "skin", record.skinUsername());
             if (record.skinUrl() != null) properties.setProperty(prefix + "skinUrl", record.skinUrl());
             if (record.textureValue() != null) properties.setProperty(prefix + "textureValue", record.textureValue());
@@ -443,6 +452,57 @@ public final class NpcExtension implements LobbyExtension {
         return id.toString().substring(0, 8);
     }
 
-    private record NpcRecord(UUID id, String name, Pos position, String skinUsername,
+    private record NpcRecord(UUID id, String name, Pos position, String description,
+                             double viewDistance, String permission, String skinUsername,
                              String skinUrl, String textureValue, String textureSignature) { }
+
+    private record NpcSetting(NpcRecord record, String value) { }
+    private record PermissionSnapshot(boolean allowed, long checkedAt) { }
+
+    private NpcSetting findSetting(String input) {
+        return this.records.values().stream()
+                .filter(record -> input.regionMatches(true, 0, record.name() + " ", 0, record.name().length() + 1))
+                .max(java.util.Comparator.comparingInt(record -> record.name().length()))
+                .map(record -> new NpcSetting(record, input.substring(record.name().length()).trim()))
+                .filter(setting -> !setting.value().isEmpty()).orElse(null);
+    }
+
+    private void refreshEntityDisplay(NpcRecord record) {
+        Entity entity = this.entities.get(record.id());
+        if (entity == null) return;
+        ((MannequinMeta) entity.getEntityMeta()).setDescription(record.description() == null || record.description().isBlank()
+                ? null : Component.text(record.description()));
+    }
+
+    private void applyViewableRule(NpcRecord record) {
+        Entity entity = this.entities.get(record.id());
+        if (entity == null) return;
+        entity.updateViewableRule(player -> {
+            if (entity.getDistanceSquared(player) > record.viewDistance() * record.viewDistance()) return false;
+            if (record.permission() == null) return true;
+            PermissionSnapshot snapshot = this.permissionCache.get(player.getUuid() + "|" + record.permission());
+            return snapshot != null && snapshot.allowed() && System.currentTimeMillis() - snapshot.checkedAt() < 15_000;
+        });
+    }
+
+    private void refreshPermissions() {
+        for (NpcRecord record : this.records.values()) {
+            if (record.permission() == null) continue;
+            for (Player player : MinecraftServer.getConnectionManager().getOnlinePlayers()) {
+                String key = player.getUuid() + "|" + record.permission();
+                PermissionSnapshot snapshot = this.permissionCache.get(key);
+                if (snapshot != null && System.currentTimeMillis() - snapshot.checkedAt() < 10_000) continue;
+                if (!this.pendingPermissionChecks.add(key)) continue;
+                CompletableFuture.runAsync(() -> {
+                    boolean allowed = this.bridge.hasPermission(player.getUsername(), record.permission());
+                    this.permissionCache.put(key, new PermissionSnapshot(allowed, System.currentTimeMillis()));
+                    this.pendingPermissionChecks.remove(key);
+                    MinecraftServer.getSchedulerManager().scheduleNextTick(() -> {
+                        NpcRecord current = this.records.get(record.id());
+                        if (current != null) applyViewableRule(current);
+                    });
+                });
+            }
+        }
+    }
 }
