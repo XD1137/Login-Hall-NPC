@@ -153,9 +153,15 @@ public final class NpcExtension implements LobbyExtension {
                 player.sendMessage(Component.text("用法：/npc skin <NPC名称> <正版玩家名|reset> 或 /npc skin <NPC名称> url <PNG图片URL>"));
                 return;
             }
-            if (args.length >= 3 && args[args.length - 2].equalsIgnoreCase("url")) {
+            // Minestom's StringArray may group the NPC name and the "url" keyword
+            // into one element when the URL is the final argument (e.g. ["关于 url", URL]).
+            // Parse the trailing URL first, then remove the final standalone "url" token
+            // from the preceding text so Chinese and multi-word NPC names remain intact.
+            String joinedArgs = String.join(" ", args).trim();
+            int urlSeparator = joinedArgs.toLowerCase(java.util.Locale.ROOT).lastIndexOf(" url ");
+            if (urlSeparator > 0 && args[args.length - 1].matches("https?://\\S+")) {
+                String key = joinedArgs.substring(0, urlSeparator).trim();
                 String url = args[args.length - 1];
-                String key = String.join(" ", java.util.Arrays.copyOf(args, args.length - 2)).trim();
                 NpcRecord record = find(key);
                 if (record == null) {
                     player.sendMessage(Component.text("找不到 NPC：「" + key + "」。"));
