@@ -303,6 +303,128 @@ public final class NpcExtension implements LobbyExtension {
         return root;
     }
 
+    private void registerActionCommands(Command root, net.minestom.server.command.builder.arguments.ArgumentStringArray target) {
+        root.addSyntax((sender, context) -> {
+            Player player = requireAuthorized(sender);
+            if (player == null) return;
+            NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
+            if (setting == null) { player.sendMessage(Component.text("用法：/npc rotate <NPC名称> <-180~180>")); return; }
+            float yaw;
+            try { yaw = Float.parseFloat(setting.value()); }
+            catch (NumberFormatException error) { player.sendMessage(Component.text("朝向必须是 -180 到 180 之间的数字。")); return; }
+            if (!Float.isFinite(yaw) || yaw < -180 || yaw > 180) { player.sendMessage(Component.text("朝向必须是 -180 到 180 之间的数字。")); return; }
+            NpcRecord old = setting.record();
+            Pos position = new Pos(old.position().x(), old.position().y(), old.position().z(), yaw, old.position().pitch());
+            NpcRecord updated = new NpcRecord(old.id(), old.name(), position, old.description(), old.viewDistance(), old.permission(), old.skinUsername(), old.skinUrl(), old.textureValue(), old.textureSignature());
+            this.records.put(old.id(), updated);
+            Entity entity = this.entities.get(old.id());
+            if (entity != null) entity.setView(yaw, position.pitch());
+            save();
+            player.sendMessage(Component.text("已调整 NPC「" + old.name() + "」的朝向。"));
+        }, ArgumentType.Literal("rotate"), target);
+
+        root.addSyntax((sender, context) -> {
+            Player player = requireAuthorized(sender);
+            if (player == null) return;
+            NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
+            if (setting == null) { player.sendMessage(Component.text("用法：/npc look <NPC名称> <on|off> [1-64格]")); return; }
+            String[] args = setting.value().split("\\s+", 2);
+            boolean enabled = args[0].equalsIgnoreCase("on");
+            if (!enabled && !args[0].equalsIgnoreCase("off")) { player.sendMessage(Component.text("请使用 on 或 off。")); return; }
+            NpcActionSettings old = this.actionSettings.getOrDefault(setting.record().id(), NpcActionSettings.DEFAULT);
+            double range = old.lookRange();
+            if (args.length > 1) {
+                try { range = Double.parseDouble(args[1]); }
+                catch (NumberFormatException error) { player.sendMessage(Component.text("注视距离必须是 1 到 64 格。")); return; }
+            }
+            if (!Double.isFinite(range) || range < 1 || range > 64) { player.sendMessage(Component.text("注视距离必须是 1 到 64 格。")); return; }
+            NpcActionSettings updated = new NpcActionSettings(enabled, range, old.pose(), old.heldItem());
+            this.actionSettings.put(setting.record().id(), updated);
+            save();
+            player.sendMessage(Component.text(enabled ? "已开启 NPC「" + setting.record().name() + "」自动注视玩家。" : "已关闭 NPC「" + setting.record().name() + "」自动注视。"));
+        }, ArgumentType.Literal("look"), target);
+
+        root.addSyntax((sender, context) -> {
+            Player player = requireAuthorized(sender);
+            if (player == null) return;
+            NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
+            if (setting == null) { player.sendMessage(Component.text("用法：/npc pose <NPC名称> <standing|sitting>")); return; }
+            String pose = setting.value().toLowerCase(java.util.Locale.ROOT);
+            if (pose.equals("sit")) pose = "sitting";
+            if (pose.equals("stand")) pose = "standing";
+            if (!pose.equals("standing") && !pose.equals("sitting")) { player.sendMessage(Component.text("姿态仅支持 standing 或 sitting。")); return; }
+            NpcActionSettings old = this.actionSettings.getOrDefault(setting.record().id(), NpcActionSettings.DEFAULT);
+            NpcActionSettings updated = new NpcActionSettings(old.lookAtPlayers(), old.lookRange(), pose, old.heldItem());
+            this.actionSettings.put(setting.record().id(), updated);
+            applyActionSettings(setting.record().id(), updated);
+            save();
+            player.sendMessage(Component.text("已将 NPC「" + setting.record().name() + "」设置为 " + pose + " 姿态。"));
+        }, ArgumentType.Literal("pose"), target);
+
+        root.addSyntax((sender, context) -> {
+            Player player = requireAuthorized(sender);
+            if (player == null) return;
+            NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
+            if (setting == null) { player.sendMessage(Component.text("用法：/npc item <NPC名称> <物品ID|none>")); return; }
+            String itemId = setting.value().equalsIgnoreCase("none") ? "minecraft:air" : setting.value().toLowerCase(java.util.Locale.ROOT);
+            if (!itemId.contains(":")) itemId = "minecraft:" + itemId;
+            Material material = Material.fromKey(itemId);
+            if (material == null) { player.sendMessage(Component.text("找不到物品：「" + itemId + "」。请使用 minecraft:stick 这样的物品 ID。")); return; }
+            NpcActionSettings old = this.actionSettings.getOrDefault(setting.record().id(), NpcActionSettings.DEFAULT);
+            NpcActionSettings updated = new NpcActionSettings(old.lookAtPlayers(), old.lookRange(), old.pose(), itemId);
+            this.actionSettings.put(setting.record().id(), updated);
+            applyActionSettings(setting.record().id(), updated);
+            save();
+            player.sendMessage(Component.text(material == Material.AIR ? "已清空 NPC 手持物品。" : "已设置 NPC「" + setting.record().name() + "」手持 " + itemId + "。"));
+        }, ArgumentType.Literal("item"), target);
+
+        root.addSyntax((sender, context) -> {
+            Player player = requireAuthorized(sender);
+            if (player == null) return;
+            String key = String.join(" ", context.get(target)).trim();
+            NpcRecord record = find(key);
+            if (record == null) { player.sendMessage(Component.text("找不到 NPC：「" + key + "」。")); return; }
+            Entity entity = this.entities.get(record.id());
+            if (!(entity instanceof LivingEntity living)) { player.sendMessage(Component.text("NPC 尚未就绪。")); return; }
+            living.swingMainHand();
+            player.sendMessage(Component.text("已让 NPC「" + record.name() + "」挥手。"));
+        }, ArgumentType.Literal("wave"), target);
+    }
+
+    private void applyActionSettings(UUID id, NpcActionSettings settings) {
+        Entity entity = this.entities.get(id);
+        if (!(entity instanceof LivingEntity living)) return;
+        living.setPose(settings.pose().equals("sitting") ? EntityPose.SITTING : EntityPose.STANDING);
+        Material material = Material.fromKey(settings.heldItem());
+        living.setEquipment(EquipmentSlot.MAIN_HAND, material == null ? ItemStack.AIR : ItemStack.of(material));
+    }
+
+    private void updateNpcLookTargets() {
+        List<Player> players = MinecraftServer.getConnectionManager().getOnlinePlayers().stream()
+                .filter(Player::isOnline).toList();
+        for (var entry : this.actionSettings.entrySet()) {
+            NpcActionSettings settings = entry.getValue();
+            if (!settings.lookAtPlayers()) continue;
+            Entity entity = this.entities.get(entry.getKey());
+            if (entity == null) continue;
+            Player nearest = null;
+            double nearestDistance = settings.lookRange() * settings.lookRange();
+            for (Player candidate : players) {
+                if (candidate.getInstance() != entity.getInstance()) continue;
+                double distance = entity.getDistanceSquared(candidate);
+                if (distance <= nearestDistance) {
+                    nearestDistance = distance;
+                    nearest = candidate;
+                }
+            }
+            if (nearest == null) continue;
+            double dx = nearest.getPosition().x() - entity.getPosition().x();
+            double dz = nearest.getPosition().z() - entity.getPosition().z();
+            float yaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
+            entity.setView(yaw, entity.getPosition().pitch());
+        }
+    }
+
     private Player requireAuthorized(CommandSender sender) {
         if (!(sender instanceof Player player)) {
             sender.sendMessage(Component.text("此命令只能由玩家执行。"));
