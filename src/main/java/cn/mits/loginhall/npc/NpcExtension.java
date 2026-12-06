@@ -499,7 +499,7 @@ public final class NpcExtension implements LobbyExtension {
         }
         Entity mannequin = this.entities.get(record.id());
         if (mannequin == null) return;
-        String[] lines = record.description().split("\\\\R", -1);
+        String[] lines = record.description().split("\\R", -1);
         List<Entity> displays = new java.util.ArrayList<>(lines.length);
         double topY = record.position().y() + 2.45 + Math.max(0, lines.length - 1) * 0.25;
         for (int i = 0; i < lines.length; i++) {
