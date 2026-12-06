@@ -483,6 +483,7 @@ public final class NpcExtension implements LobbyExtension {
         }
         this.entities.put(record.id(), mannequin);
         this.entityInstances.put(record.id(), instance);
+        applyActionSettings(record.id(), this.actionSettings.getOrDefault(record.id(), NpcActionSettings.DEFAULT));
         applyViewableRule(record);
         mannequin.setInstance(instance, record.position()).whenComplete((ignored, error) -> {
             if (error != null) {
