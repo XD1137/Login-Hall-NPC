@@ -482,21 +482,64 @@ public final class NpcExtension implements LobbyExtension {
     }
 
     private void refreshEntityDisplay(NpcRecord record) {
-        Entity entity = this.entities.get(record.id());
-        if (entity == null) return;
-        ((MannequinMeta) entity.getEntityMeta()).setDescription(record.description() == null || record.description().isBlank()
-                ? null : Component.text(record.description()));
+        Instance instance = this.entityInstances.get(record.id());
+        if (instance != null) createDescriptionDisplays(record, instance);
+        applyViewableRule(record);
+    }
+
+    private void createDescriptionDisplays(NpcRecord record, Instance instance) {
+        List<Entity> previous = this.descriptionEntities.remove(record.id());
+        if (previous != null) previous.forEach(Entity::remove);
+        if (record.description() == null || record.description().isBlank()) return;
+
+        EntityType textDisplayType = EntityType.fromKey("minecraft:text_display");
+        if (textDisplayType == null) {
+            System.err.println(PREFIX + "TEXT_DISPLAY entity type is unavailable; cannot render multiline NPC text.");
+            return;
+        }
+        Entity mannequin = this.entities.get(record.id());
+        if (mannequin == null) return;
+        String[] lines = record.description().split("\\\\R", -1);
+        List<Entity> displays = new java.util.ArrayList<>(lines.length);
+        double topY = record.position().y() + 2.45 + Math.max(0, lines.length - 1) * 0.25;
+        for (int i = 0; i < lines.length; i++) {
+            if (lines[i].isEmpty()) continue;
+            Entity display = new Entity(textDisplayType);
+            TextDisplayMeta meta = (TextDisplayMeta) display.getEntityMeta();
+            meta.setText(Component.text(lines[i]));
+            meta.setAlignment(TextDisplayMeta.Alignment.CENTER);
+            meta.setBillboardRenderConstraints(net.minestom.server.entity.metadata.display.AbstractDisplayMeta.BillboardConstraints.CENTER);
+            meta.setShadow(true);
+            meta.setSeeThrough(true);
+            meta.setUseDefaultBackground(false);
+            meta.setBackgroundColor(0);
+            meta.setTextOpacity((byte) 0xFF);
+            meta.setLineWidth(300);
+            display.setNoGravity(true);
+            display.updateViewableRule(player -> canView(player, record, mannequin));
+            Pos linePosition = new Pos(record.position().x(), topY - i * 0.25, record.position().z());
+            displays.add(display);
+            display.setInstance(instance, linePosition).whenComplete((ignored, error) -> {
+                if (error != null) System.err.println(PREFIX + "Failed to spawn NPC text line: " + error);
+            });
+        }
+        this.descriptionEntities.put(record.id(), List.copyOf(displays));
     }
 
     private void applyViewableRule(NpcRecord record) {
-        Entity entity = this.entities.get(record.id());
-        if (entity == null) return;
-        entity.updateViewableRule(player -> {
-            if (entity.getDistanceSquared(player) > record.viewDistance() * record.viewDistance()) return false;
-            if (record.permission() == null) return true;
-            PermissionSnapshot snapshot = this.permissionCache.get(player.getUuid() + "|" + record.permission());
-            return snapshot != null && snapshot.allowed() && System.currentTimeMillis() - snapshot.checkedAt() < 15_000;
-        });
+        Entity mannequin = this.entities.get(record.id());
+        if (mannequin == null) return;
+        mannequin.updateViewableRule(player -> canView(player, record, mannequin));
+        for (Entity display : this.descriptionEntities.getOrDefault(record.id(), List.of())) {
+            display.updateViewableRule(player -> canView(player, record, mannequin));
+        }
+    }
+
+    private boolean canView(Player player, NpcRecord record, Entity mannequin) {
+        if (mannequin.getDistanceSquared(player) > record.viewDistance() * record.viewDistance()) return false;
+        if (record.permission() == null) return true;
+        PermissionSnapshot snapshot = this.permissionCache.get(player.getUuid() + "|" + record.permission());
+        return snapshot != null && snapshot.allowed() && System.currentTimeMillis() - snapshot.checkedAt() < 15_000;
     }
 
     private void refreshPermissions() {
