@@ -8,7 +8,7 @@
 - NPC 位置、名称、正版皮肤玩家名和 URL 皮肤持久化，重启后自动恢复。
 - 支持正版 Minecraft 玩家名皮肤。
 - 支持通过 PNG 图片 URL 设置自定义皮肤，MineSkin 负责生成 Minecraft 客户端可识别的签名纹理。
-- 原生命令：创建、移除、列表、传送、设置皮肤。
+- 原生命令：创建、移除、列表、传送、设置皮肤和显示控制。
 - 管理命令通过 NekoGate LobbyBridge 校验登录状态与 `loginhall.admintools` 权限。
 
 ## 构建
@@ -38,6 +38,9 @@ gradle clean build
 - `/npc skin <NPC名称> <正版玩家名>`：使用正版玩家皮肤。
 - `/npc skin <NPC名称> url <PNG图片URL>`：使用 URL 图片设置自定义皮肤。
 - `/npc skin <NPC名称> reset`：恢复默认 Steve 皮肤。
+- `/npc display <NPC名称> <主标题|副标题>`：设置名称下方的多行说明，使用 `|` 分隔行，最多 4 行。
+- `/npc distance <NPC名称> <1-128>`：设置 NPC 可见距离，单位为方块，默认 64。
+- `/npc permission <NPC名称> <权限节点|none>`：仅允许拥有指定 NekoGate 权限的玩家看到 NPC；`none` 表示所有玩家可见。
 
 NPC 名称可包含空格；URL 模式中的 `url` 是固定关键字。图片 URL 必须是公网 HTTPS 地址，图片应为 Minecraft 标准皮肤 PNG（64×64，或旧版 64×32）。MineSkin 会校验图片并生成签名纹理，生成过程异步执行，不会阻塞大厅主线程。
 
@@ -47,4 +50,4 @@ URL 皮肤通过 MineSkin API 生成 Minecraft 官方客户端可识别的签名
 
 ## 数据
 
-NPC 数据保存在 `plugins/Login-Hall-NPC/npcs.properties`。URL、生成后的纹理值和签名都会持久化，重启后无需重新生成；旧数据会自动兼容。请勿在大厅运行时手动编辑该文件。
+NPC 数据保存在 `plugins/Login-Hall-NPC/npcs.properties`。URL、生成后的纹理值和签名、多行说明、可见距离及可见权限都会持久化；旧数据会自动兼容。权限检查通过异步缓存执行，不会在实体可见性判断中同步等待 LobbyBridge。请勿在大厅运行时手动编辑该文件。

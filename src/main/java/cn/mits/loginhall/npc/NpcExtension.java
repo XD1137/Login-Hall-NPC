@@ -28,6 +28,9 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletableFuture;
+import net.minestom.server.timer.Task;
+import net.minestom.server.timer.TaskSchedule;
 import java.util.regex.Pattern;
 
 public final class NpcExtension implements LobbyExtension {
@@ -42,6 +45,9 @@ public final class NpcExtension implements LobbyExtension {
     private final Map<UUID, String> pendingSkinUrls = new ConcurrentHashMap<>();
     private final Map<UUID, NpcRecord> records = new ConcurrentHashMap<>();
     private final Map<UUID, Entity> entities = new ConcurrentHashMap<>();
+    private final Map<String, PermissionSnapshot> permissionCache = new ConcurrentHashMap<>();
+    private final java.util.Set<String> pendingPermissionChecks = ConcurrentHashMap.newKeySet();
+    private Task permissionRefreshTask;
     private Instance lobbyInstance;
     private Command command;
 
@@ -53,6 +59,7 @@ public final class NpcExtension implements LobbyExtension {
                         "No Login-Hall InstanceContainer is registered; cannot spawn lobby NPCs."));
         load();
         this.records.values().forEach(this::spawn);
+        this.permissionRefreshTask = MinecraftServer.getSchedulerManager().buildTask(this::refreshPermissions).repeat(TaskSchedule.seconds(5)).schedule();
         this.command = createCommand();
         MinecraftServer.getCommandManager().register(this.command);
         System.out.println(PREFIX + "Loaded " + this.records.size()
@@ -70,6 +77,9 @@ public final class NpcExtension implements LobbyExtension {
         this.entities.values().forEach(Entity::remove);
         this.entities.clear();
         this.pendingSkinUrls.clear();
+        if (this.permissionRefreshTask != null) this.permissionRefreshTask.cancel();
+        this.permissionCache.clear();
+        this.pendingPermissionChecks.clear();
     }
 
     private Command createCommand() {
@@ -96,7 +106,7 @@ public final class NpcExtension implements LobbyExtension {
             }
             Instance instance = player.getInstance();
             UUID id = UUID.randomUUID();
-            NpcRecord record = new NpcRecord(id, name, player.getPosition(), DEFAULT_SKIN, null, null, null);
+            NpcRecord record = new NpcRecord(id, name, player.getPosition(), null, 64, null, DEFAULT_SKIN, null, null, null);
             this.records.put(id, record);
             spawn(record, instance);
             save();
@@ -184,7 +194,7 @@ public final class NpcExtension implements LobbyExtension {
                                 player.sendMessage(Component.text("皮肤生成失败：" + MineSkinClient.rootMessage(error)));
                                 return;
                             }
-                            NpcRecord updated = new NpcRecord(record.id(), record.name(), record.position(),
+                            NpcRecord updated = new NpcRecord(record.id(), record.name(), record.position(), record.description(), record.viewDistance(), record.permission(),
                                     record.skinUsername(), url, skin.value(), skin.signature());
                             this.records.put(record.id(), updated);
                             Entity entity = this.entities.get(record.id());
@@ -213,7 +223,7 @@ public final class NpcExtension implements LobbyExtension {
             }
 
             this.pendingSkinUrls.remove(record.id());
-            NpcRecord updated = new NpcRecord(record.id(), record.name(), record.position(),
+            NpcRecord updated = new NpcRecord(record.id(), record.name(), record.position(), record.description(), record.viewDistance(), record.permission(),
                     skinUsername, null, null, null);
             this.records.put(record.id(), updated);
             Entity entity = this.entities.get(record.id());
@@ -225,6 +235,52 @@ public final class NpcExtension implements LobbyExtension {
                     + "。"));
         }, ArgumentType.Literal("skin"), skinArgs);
 
+        root.addSyntax((sender, context) -> {
+            Player player = requireAuthorized(sender);
+            if (player == null) return;
+            NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
+            if (setting == null) { player.sendMessage(Component.text("用法：/npc display <NPC名称> <主标题|副标题>")); return; }
+            String description = setting.value().replace('|', '\n').trim();
+            if (description.length() > 256 || description.lines().count() > 4) { player.sendMessage(Component.text("显示文字最多 256 个字符、4 行。")); return; }
+            NpcRecord old = setting.record();
+            NpcRecord updated = new NpcRecord(old.id(), old.name(), old.position(), description, old.viewDistance(), old.permission(), old.skinUsername(), old.skinUrl(), old.textureValue(), old.textureSignature());
+            this.records.put(old.id(), updated);
+            refreshEntityDisplay(updated);
+            save();
+            player.sendMessage(Component.text("已更新 NPC「" + old.name() + "」的多行显示文字。"));
+        }, ArgumentType.Literal("display"), target);
+
+        root.addSyntax((sender, context) -> {
+            Player player = requireAuthorized(sender);
+            if (player == null) return;
+            NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
+            if (setting == null) { player.sendMessage(Component.text("用法：/npc distance <NPC名称> <1-128>")); return; }
+            double distance;
+            try { distance = Double.parseDouble(setting.value()); } catch (NumberFormatException error) { player.sendMessage(Component.text("显示距离必须是 1 到 128 之间的数字。")); return; }
+            if (!Double.isFinite(distance) || distance < 1 || distance > 128) { player.sendMessage(Component.text("显示距离必须是 1 到 128 之间的数字。")); return; }
+            NpcRecord old = setting.record();
+            NpcRecord updated = new NpcRecord(old.id(), old.name(), old.position(), old.description(), distance, old.permission(), old.skinUsername(), old.skinUrl(), old.textureValue(), old.textureSignature());
+            this.records.put(old.id(), updated);
+            applyViewableRule(updated);
+            save();
+            player.sendMessage(Component.text("已将 NPC「" + old.name() + "」的显示距离设置为 " + distance + " 格。"));
+        }, ArgumentType.Literal("distance"), target);
+
+        root.addSyntax((sender, context) -> {
+            Player player = requireAuthorized(sender);
+            if (player == null) return;
+            NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
+            if (setting == null) { player.sendMessage(Component.text("用法：/npc permission <NPC名称> <权限节点|none>")); return; }
+            String permission = setting.value().equalsIgnoreCase("none") ? null : setting.value();
+            if (permission != null && !permission.matches("[A-Za-z0-9._-]{1,128}")) { player.sendMessage(Component.text("权限节点格式无效。")); return; }
+            NpcRecord old = setting.record();
+            NpcRecord updated = new NpcRecord(old.id(), old.name(), old.position(), old.description(), old.viewDistance(), permission, old.skinUsername(), old.skinUrl(), old.textureValue(), old.textureSignature());
+            this.records.put(old.id(), updated);
+            applyViewableRule(updated);
+            refreshPermissions();
+            save();
+            player.sendMessage(Component.text(permission == null ? "已将 NPC「" + old.name() + "」设为所有玩家可见。" : "已将 NPC「" + old.name() + "」的可见权限设置为 " + permission + "。"));
+        }, ArgumentType.Literal("permission"), target);
         return root;
     }
 
@@ -266,7 +322,8 @@ public final class NpcExtension implements LobbyExtension {
         meta.setImmovable(true);
         // Mannequins display the default "NPC" description below their name.
         // A null description encodes the optional component as absent and hides that label.
-        meta.setDescription(null);
+        meta.setDescription(record.description() == null || record.description().isBlank()
+                ? null : Component.text(record.description()));
         mannequin.set(DataComponents.CUSTOM_NAME, Component.text(record.name()));
         mannequin.setNoGravity(true);
         if (record.skinUrl() != null && record.textureValue() == null) {
@@ -278,7 +335,7 @@ public final class NpcExtension implements LobbyExtension {
                         }
                         NpcRecord current = this.records.get(record.id());
                         if (current == null || !record.skinUrl().equals(current.skinUrl())) return;
-                        NpcRecord updated = new NpcRecord(record.id(), record.name(), record.position(),
+                        NpcRecord updated = new NpcRecord(record.id(), record.name(), record.position(), record.description(), record.viewDistance(), record.permission(),
                                 record.skinUsername(), record.skinUrl(), skin.value(), skin.signature());
                         this.records.put(record.id(), updated);
                         ((MannequinMeta) mannequin.getEntityMeta()).setProfile(textureProfile(skin.value(), skin.signature()));
@@ -286,6 +343,7 @@ public final class NpcExtension implements LobbyExtension {
                     }));
         }
         this.entities.put(record.id(), mannequin);
+        applyViewableRule(record);
         mannequin.setInstance(instance, record.position()).whenComplete((ignored, error) -> {
             if (error != null) {
                 this.entities.remove(record.id(), mannequin);
@@ -338,6 +396,11 @@ public final class NpcExtension implements LobbyExtension {
                 double z = Double.parseDouble(value.get("z"));
                 float yaw = Float.parseFloat(value.get("yaw"));
                 float pitch = Float.parseFloat(value.get("pitch"));
+                String description = value.get("description");
+                double viewDistance = Double.parseDouble(value.getOrDefault("viewDistance", "64"));
+                if (!Double.isFinite(viewDistance) || viewDistance < 1 || viewDistance > 128) viewDistance = 64;
+                String permission = value.get("permission");
+                if (permission != null && !permission.matches("[A-Za-z0-9._-]{1,128}")) permission = null;
                 String skinUsername = value.getOrDefault("skin", DEFAULT_SKIN);
                 if (!PLAYER_NAME.matcher(skinUsername).matches()) skinUsername = DEFAULT_SKIN;
                 String skinUrl = value.get("skinUrl");
@@ -348,7 +411,8 @@ public final class NpcExtension implements LobbyExtension {
                 if (name == null || name.isBlank() || !Double.isFinite(x) || !Double.isFinite(y)
                         || !Double.isFinite(z) || !Float.isFinite(yaw) || !Float.isFinite(pitch)) continue;
                 this.records.put(entry.getKey(), new NpcRecord(entry.getKey(), name,
-                        new Pos(x, y, z, yaw, pitch), skinUsername, skinUrl, textureValue, textureSignature));
+                        new Pos(x, y, z, yaw, pitch), description, viewDistance, permission,
+                        skinUsername, skinUrl, textureValue, textureSignature));
             } catch (RuntimeException error) {
                 System.err.println(PREFIX + "Ignoring malformed NPC " + entry.getKey() + ": " + error.getMessage());
             }
@@ -365,6 +429,9 @@ public final class NpcExtension implements LobbyExtension {
             properties.setProperty(prefix + "z", Double.toString(record.position().z()));
             properties.setProperty(prefix + "yaw", Float.toString(record.position().yaw()));
             properties.setProperty(prefix + "pitch", Float.toString(record.position().pitch()));
+            if (record.description() != null) properties.setProperty(prefix + "description", record.description());
+            properties.setProperty(prefix + "viewDistance", Double.toString(record.viewDistance()));
+            if (record.permission() != null) properties.setProperty(prefix + "permission", record.permission());
             properties.setProperty(prefix + "skin", record.skinUsername());
             if (record.skinUrl() != null) properties.setProperty(prefix + "skinUrl", record.skinUrl());
             if (record.textureValue() != null) properties.setProperty(prefix + "textureValue", record.textureValue());
@@ -385,6 +452,57 @@ public final class NpcExtension implements LobbyExtension {
         return id.toString().substring(0, 8);
     }
 
-    private record NpcRecord(UUID id, String name, Pos position, String skinUsername,
+    private record NpcRecord(UUID id, String name, Pos position, String description,
+                             double viewDistance, String permission, String skinUsername,
                              String skinUrl, String textureValue, String textureSignature) { }
+
+    private record NpcSetting(NpcRecord record, String value) { }
+    private record PermissionSnapshot(boolean allowed, long checkedAt) { }
+
+    private NpcSetting findSetting(String input) {
+        return this.records.values().stream()
+                .filter(record -> input.regionMatches(true, 0, record.name() + " ", 0, record.name().length() + 1))
+                .max(java.util.Comparator.comparingInt(record -> record.name().length()))
+                .map(record -> new NpcSetting(record, input.substring(record.name().length()).trim()))
+                .filter(setting -> !setting.value().isEmpty()).orElse(null);
+    }
+
+    private void refreshEntityDisplay(NpcRecord record) {
+        Entity entity = this.entities.get(record.id());
+        if (entity == null) return;
+        ((MannequinMeta) entity.getEntityMeta()).setDescription(record.description() == null || record.description().isBlank()
+                ? null : Component.text(record.description()));
+    }
+
+    private void applyViewableRule(NpcRecord record) {
+        Entity entity = this.entities.get(record.id());
+        if (entity == null) return;
+        entity.updateViewableRule(player -> {
+            if (entity.getDistanceSquared(player) > record.viewDistance() * record.viewDistance()) return false;
+            if (record.permission() == null) return true;
+            PermissionSnapshot snapshot = this.permissionCache.get(player.getUuid() + "|" + record.permission());
+            return snapshot != null && snapshot.allowed() && System.currentTimeMillis() - snapshot.checkedAt() < 15_000;
+        });
+    }
+
+    private void refreshPermissions() {
+        for (NpcRecord record : this.records.values()) {
+            if (record.permission() == null) continue;
+            for (Player player : MinecraftServer.getConnectionManager().getOnlinePlayers()) {
+                String key = player.getUuid() + "|" + record.permission();
+                PermissionSnapshot snapshot = this.permissionCache.get(key);
+                if (snapshot != null && System.currentTimeMillis() - snapshot.checkedAt() < 10_000) continue;
+                if (!this.pendingPermissionChecks.add(key)) continue;
+                CompletableFuture.runAsync(() -> {
+                    boolean allowed = this.bridge.hasPermission(player.getUsername(), record.permission());
+                    this.permissionCache.put(key, new PermissionSnapshot(allowed, System.currentTimeMillis()));
+                    this.pendingPermissionChecks.remove(key);
+                    MinecraftServer.getSchedulerManager().scheduleNextTick(() -> {
+                        NpcRecord current = this.records.get(record.id());
+                        if (current != null) applyViewableRule(current);
+                    });
+                });
+            }
+        }
+    }
 }

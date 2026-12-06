@@ -16,9 +16,13 @@ import java.util.Properties;
 final class BridgeClient {
     private static final Path CONFIG = Path.of(System.getProperty(
             "nekogate.lobbyBridge.config", "plugins/NekoGate/lobby-bridge.properties"));
-    private static final String PERMISSION = "loginhall.admintools";
+    private static final String ADMIN_PERMISSION = "loginhall.admintools";
 
     boolean isAuthorized(String playerName) {
+        return hasPermission(playerName, ADMIN_PERMISSION);
+    }
+
+    boolean hasPermission(String playerName, String permission) {
         if (playerName == null || playerName.isBlank()) return false;
         try {
             Properties config = new Properties();
@@ -33,8 +37,9 @@ final class BridgeClient {
 
             String name = Base64.getUrlEncoder().withoutPadding()
                     .encodeToString(playerName.getBytes(StandardCharsets.UTF_8));
-            String permission = Base64.getUrlEncoder().withoutPadding()
-                    .encodeToString(PERMISSION.getBytes(StandardCharsets.UTF_8));
+            if (permission == null || permission.isBlank() || permission.length() > 128) return false;
+            String encodedPermission = Base64.getUrlEncoder().withoutPadding()
+                    .encodeToString(permission.getBytes(StandardCharsets.UTF_8));
             try (Socket socket = new Socket()) {
                 socket.connect(new InetSocketAddress(InetAddress.getByName(host), port), 750);
                 socket.setSoTimeout(750);
@@ -42,7 +47,7 @@ final class BridgeClient {
                         socket.getOutputStream(), StandardCharsets.UTF_8));
                      BufferedReader reader = new BufferedReader(new java.io.InputStreamReader(
                              socket.getInputStream(), StandardCharsets.UTF_8))) {
-                    writer.write(token + "\t" + name + "\t" + permission);
+                    writer.write(token + "\t" + name + "\t" + encodedPermission);
                     writer.newLine();
                     writer.flush();
                     return "ALLOW".equals(reader.readLine());
