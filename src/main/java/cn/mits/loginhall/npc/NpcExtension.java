@@ -144,6 +144,7 @@ public final class NpcExtension implements LobbyExtension {
             List<Entity> description = this.descriptionEntities.remove(record.id());
             if (description != null) description.forEach(Entity::remove);
             this.entityInstances.remove(record.id());
+            this.actionSettings.remove(record.id());
             save();
             player.sendMessage(Component.text("已移除 NPC「" + record.name() + "」。"));
         }, ArgumentType.Literal("remove"), target);
@@ -375,7 +376,7 @@ public final class NpcExtension implements LobbyExtension {
             this.actionSettings.put(setting.record().id(), updated);
             applyActionSettings(setting.record().id(), updated);
             save();
-            player.sendMessage(Component.text(material == Material.AIR ? "已清空 NPC 手持物品。" : "已设置 NPC「" + setting.record().name() + "」手持 " + itemId + "。"));
+            player.sendMessage(Component.text(itemId.equals("minecraft:air") ? "已清空 NPC 手持物品。" : "已设置 NPC「" + setting.record().name() + "」手持 " + itemId + "。"));
         }, ArgumentType.Literal("item"), target);
 
         root.addSyntax((sender, context) -> {
