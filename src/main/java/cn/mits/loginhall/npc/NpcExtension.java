@@ -24,6 +24,8 @@ import net.minestom.server.network.player.GameProfile;
 import net.minestom.server.item.ItemStack;
 import net.minestom.server.item.Material;
 import net.minestom.server.network.packet.server.play.SetPassengersPacket;
+import net.minestom.server.network.packet.server.play.EntityRotationPacket;
+import net.minestom.server.network.packet.server.play.EntityHeadLookPacket;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -527,8 +529,28 @@ public final class NpcExtension implements LobbyExtension {
             Entity seat = this.poseSeats.get(entry.getKey());
             if (seat != null && entity.getVehicle() == seat) {
                 seat.setView(yaw, pitch);
+                entity.setView(yaw, pitch);
+                synchronizeSittingLook(entity);
+            } else {
+                entity.setView(yaw, pitch);
             }
-            entity.setView(yaw, pitch);
+        }
+    }
+
+    /**
+     * Passenger position updates in Minestom can reset a passenger's head rotation
+     * to the vehicle yaw. Re-send the mannequin's final body and head rotations
+     * after updating both entities so sitting NPCs keep looking at the target.
+     */
+    private static void synchronizeSittingLook(Entity mannequin) {
+        Pos position = mannequin.getPosition();
+        EntityRotationPacket bodyRotation = new EntityRotationPacket(
+                mannequin.getEntityId(), position.yaw(), position.pitch(), mannequin.isOnGround());
+        EntityHeadLookPacket headRotation = new EntityHeadLookPacket(
+                mannequin.getEntityId(), mannequin.getHeadRotation());
+        for (Player viewer : mannequin.getViewers()) {
+            viewer.sendPacket(bodyRotation);
+            viewer.sendPacket(headRotation);
         }
     }
 
