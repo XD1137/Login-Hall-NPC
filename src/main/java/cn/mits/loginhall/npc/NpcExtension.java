@@ -88,7 +88,7 @@ public final class NpcExtension implements LobbyExtension {
         this.command = createCommand();
         MinecraftServer.getCommandManager().register(this.command);
         System.out.println(PREFIX + "Loaded " + this.records.size()
-                + " NPC(s); registered /npc create|remove|list|tp|skin.");
+                + " NPC(s); registered /npc management and interaction commands.");
     }
 
     @Override
@@ -440,6 +440,7 @@ public final class NpcExtension implements LobbyExtension {
             if (permission != null && !permission.matches("[A-Za-z0-9._-]{1,128}")) { player.sendMessage(Component.text("权限节点格式无效。")); return; }
             NpcActionSettings old = this.actionSettings.getOrDefault(setting.record().id(), NpcActionSettings.DEFAULT);
             this.actionSettings.put(setting.record().id(), new NpcActionSettings(old.lookAtPlayers(), old.lookRange(), old.pose(), old.heldItem(), old.interactionType(), old.interactionValue(), permission, old.cooldownSeconds()));
+            refreshPermissions();
             save();
             player.sendMessage(Component.text(permission == null ? "已取消 NPC「" + setting.record().name() + "」的交互权限限制。" : "已设置 NPC「" + setting.record().name() + "」的交互权限：" + permission));
         }, ArgumentType.Literal("actionperm"), target);
@@ -509,20 +510,29 @@ public final class NpcExtension implements LobbyExtension {
         Long previous = this.interactionCooldowns.get(cooldownKey);
         if (cooldownNanos > 0 && previous != null && now - previous < cooldownNanos) return;
         if (cooldownNanos > 0) this.interactionCooldowns.put(cooldownKey, now);
-        String value = settings.interactionValue().replace("{player}", player.getUsername())
+        String message = settings.interactionValue().replace("{player}", player.getUsername())
                 .replace("{npc}", record.name());
         switch (settings.interactionType()) {
-            case "message" -> player.sendMessage(Component.text(value));
-            case "command" -> MinecraftServer.getCommandManager().executeServerCommand(value);
+            case "message" -> player.sendMessage(Component.text(message));
+            case "command" -> {
+                String command = settings.interactionValue().replace("{player}", player.getUsername())
+                        .replace("{npc}", quoteCommandArgument(record.name()));
+                MinecraftServer.getCommandManager().executeServerCommand(command);
+            }
             case "transfer" -> {
-                int separator = value.lastIndexOf(':');
-                String host = value.substring(0, separator);
+                String targetAddress = settings.interactionValue();
+                int separator = targetAddress.lastIndexOf(':');
+                String host = targetAddress.substring(0, separator);
                 if (host.startsWith("[") && host.endsWith("]")) host = host.substring(1, host.length() - 1);
-                int port = Integer.parseInt(value.substring(separator + 1));
+                int port = Integer.parseInt(targetAddress.substring(separator + 1));
                 player.sendPacket(new TransferPacket(host, port));
             }
             default -> { }
         }
+    }
+
+    private static String quoteCommandArgument(String value) {
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
     private void applyActionSettings(UUID id, NpcActionSettings settings) {
