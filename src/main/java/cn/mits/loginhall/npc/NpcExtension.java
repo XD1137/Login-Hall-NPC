@@ -473,7 +473,7 @@ public final class NpcExtension implements LobbyExtension {
         }, ArgumentType.Literal("wave"), target);
     }
 
-    private static boolean validTransferTarget(String value) {
+    static boolean validTransferTarget(String value) {
         if (value == null || value.isBlank() || value.length() > 300 || value.chars().anyMatch(Character::isWhitespace)) return false;
         int separator = value.lastIndexOf(':');
         if (separator <= 0 || separator == value.length() - 1) return false;
