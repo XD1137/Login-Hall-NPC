@@ -52,8 +52,23 @@ gradle clean build
 - `/npc pose <NPC名称> <standing|sitting>`：切换站立或坐下姿态。
 - `/npc wave <NPC名称>`：播放挥手动作。
 - `/npc item <NPC名称> <物品ID|none>`：设置主手物品，例如 `minecraft:stick`；`none` 清空手持物品。
+- `/npc action <NPC名称> <none|message|command|transfer> [内容]`：设置右键动作。支持向点击者发送对话、以服务端身份执行命令，或发送 Transfer Packet 切换服务器。
+- `/npc actionperm <NPC名称> <权限节点|none>`：限制谁可以触发该 NPC 的右键动作；权限通过 NekoGate LobbyBridge 异步检查。
+- `/npc cooldown <NPC名称> <0-3600秒>`：设置每名玩家对该 NPC 的独立触发冷却时间，默认 0（不限制）。
 
 NPC 名称可包含空格；URL 模式中的 `url` 是固定关键字。图片 URL 必须是公网 HTTPS 地址，图片应为 Minecraft 标准皮肤 PNG（64×64，或旧版 64×32）。MineSkin 会校验图片并生成签名纹理，生成过程异步执行，不会阻塞大厅主线程。
+
+右键动作示例：
+
+```text
+/npc action 欢迎 message 欢迎来到时光墟，{player}！
+/npc action 向导 command say {player} 正在与大厅向导交谈
+/npc action 主城入口 transfer 127.0.0.1:25566
+/npc actionperm 主城入口 lobby.enter
+/npc cooldown 主城入口 3
+```
+
+`{player}` 和 `{npc}` 可用于动作文本/命令占位。命令动作由服务端命令发送者执行，请只配置可信管理员提供的命令。Transfer 动作直接发送 Minecraft Transfer Packet，要求客户端及中间代理支持该协议（原生客户端从 1.20.5 起支持）；旧客户端经 ViaProxy 转换时是否可用取决于对应协议转换实现。
 
 ### MineSkin API
 
@@ -61,7 +76,7 @@ URL 皮肤通过 MineSkin API 生成 Minecraft 官方客户端可识别的签名
 
 ## 数据
 
-NPC 数据保存在 `plugins/Login-Hall-NPC/npcs.properties`。URL、生成后的纹理值和签名、多行说明、可见距离及可见权限都会持久化；多行说明由独立 Text Display 实体逐行渲染；自动注视、姿态和手持物品也会持久化；旧数据会自动兼容。权限检查通过异步缓存执行，不会在实体可见性判断中同步等待 LobbyBridge。请勿在大厅运行时手动编辑该文件。
+NPC 数据保存在 `plugins/Login-Hall-NPC/npcs.properties`。URL、生成后的纹理值和签名、多行说明、可见距离及可见权限都会持久化；多行说明由独立 Text Display 实体逐行渲染；自动注视、姿态、手持物品、右键动作、动作权限和冷却时间也会持久化；旧数据会自动兼容。权限检查通过异步缓存执行，不会在实体可见性判断或交互事件中同步等待 LobbyBridge。请勿在大厅运行时手动编辑该文件。
 
 
 ## Build

@@ -26,6 +26,10 @@ import net.minestom.server.item.Material;
 import net.minestom.server.network.packet.server.play.SetPassengersPacket;
 import net.minestom.server.network.packet.server.play.EntityRotationPacket;
 import net.minestom.server.network.packet.server.play.EntityHeadLookPacket;
+import net.minestom.server.network.packet.server.common.TransferPacket;
+import net.minestom.server.event.Event;
+import net.minestom.server.event.EventNode;
+import net.minestom.server.event.player.PlayerEntityInteractEvent;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -60,6 +64,8 @@ public final class NpcExtension implements LobbyExtension {
     private final Map<UUID, NpcActionSettings> actionSettings = new ConcurrentHashMap<>();
     private final Map<String, PermissionSnapshot> permissionCache = new ConcurrentHashMap<>();
     private final java.util.Set<String> pendingPermissionChecks = ConcurrentHashMap.newKeySet();
+    private final Map<String, Long> interactionCooldowns = new ConcurrentHashMap<>();
+    private EventNode<Event> interactionNode;
     private Task permissionRefreshTask;
     private Task lookAtTask;
     private Instance lobbyInstance;
@@ -74,12 +80,15 @@ public final class NpcExtension implements LobbyExtension {
                         "No Login-Hall InstanceContainer is registered; cannot spawn lobby NPCs."));
         load();
         this.records.values().forEach(this::spawn);
+        this.interactionNode = EventNode.all("login-hall-npc-interactions");
+        this.interactionNode.addListener(PlayerEntityInteractEvent.class, this::handleNpcInteract);
+        MinecraftServer.getGlobalEventHandler().addChild(this.interactionNode);
         this.permissionRefreshTask = MinecraftServer.getSchedulerManager().buildTask(this::refreshPermissions).repeat(TaskSchedule.seconds(5)).schedule();
         this.lookAtTask = MinecraftServer.getSchedulerManager().buildTask(this::updateNpcLookTargets).repeat(TaskSchedule.tick(5)).schedule();
         this.command = createCommand();
         MinecraftServer.getCommandManager().register(this.command);
         System.out.println(PREFIX + "Loaded " + this.records.size()
-                + " NPC(s); registered /npc create|remove|list|tp|skin.");
+                + " NPC(s); registered /npc management and interaction commands.");
     }
 
     @Override
@@ -90,6 +99,11 @@ public final class NpcExtension implements LobbyExtension {
             if (registered != null) manager.unregister(registered);
             this.command = null;
         }
+        if (this.interactionNode != null) {
+            MinecraftServer.getGlobalEventHandler().removeChild(this.interactionNode);
+            this.interactionNode = null;
+        }
+        this.interactionCooldowns.clear();
         this.poseSeats.values().forEach(Entity::remove);
         this.poseSeats.clear();
         this.entities.values().forEach(Entity::remove);
@@ -112,7 +126,7 @@ public final class NpcExtension implements LobbyExtension {
         var skinArgs = ArgumentType.StringArray("args");
 
         root.setDefaultExecutor((sender, context) -> sender.sendMessage(Component.text(
-                "用法：/npc create|remove|list|tp|skin|display|distance|permission|rotate|look|pose|wave|item ...")));
+                "用法：/npc create|remove|list|tp|skin|display|distance|permission|rotate|look|pose|wave|item|action|actionperm|cooldown ...")));
 
         root.addSyntax((sender, context) -> {
             Player player = requireAuthorized(sender);
@@ -154,6 +168,7 @@ public final class NpcExtension implements LobbyExtension {
             if (description != null) description.forEach(Entity::remove);
             this.entityInstances.remove(record.id());
             this.actionSettings.remove(record.id());
+            this.interactionCooldowns.keySet().removeIf(cooldownKey -> cooldownKey.startsWith(record.id() + "|"));
             save();
             player.sendMessage(Component.text("已移除 NPC「" + record.name() + "」。"));
         }, ArgumentType.Literal("remove"), target);
@@ -348,7 +363,7 @@ public final class NpcExtension implements LobbyExtension {
                 catch (NumberFormatException error) { player.sendMessage(Component.text("注视距离必须是 1 到 64 格。")); return; }
             }
             if (!Double.isFinite(range) || range < 1 || range > 64) { player.sendMessage(Component.text("注视距离必须是 1 到 64 格。")); return; }
-            NpcActionSettings updated = new NpcActionSettings(enabled, range, old.pose(), old.heldItem());
+            NpcActionSettings updated = new NpcActionSettings(enabled, range, old.pose(), old.heldItem(), old.interactionType(), old.interactionValue(), old.interactionPermission(), old.cooldownSeconds());
             this.actionSettings.put(setting.record().id(), updated);
             save();
             player.sendMessage(Component.text(enabled ? "已开启 NPC「" + setting.record().name() + "」自动注视玩家。" : "已关闭 NPC「" + setting.record().name() + "」自动注视。"));
@@ -364,7 +379,7 @@ public final class NpcExtension implements LobbyExtension {
             if (pose.equals("stand")) pose = "standing";
             if (!pose.equals("standing") && !pose.equals("sitting")) { player.sendMessage(Component.text("姿态仅支持 standing 或 sitting。")); return; }
             NpcActionSettings old = this.actionSettings.getOrDefault(setting.record().id(), NpcActionSettings.DEFAULT);
-            NpcActionSettings updated = new NpcActionSettings(old.lookAtPlayers(), old.lookRange(), pose, old.heldItem());
+            NpcActionSettings updated = new NpcActionSettings(old.lookAtPlayers(), old.lookRange(), pose, old.heldItem(), old.interactionType(), old.interactionValue(), old.interactionPermission(), old.cooldownSeconds());
             this.actionSettings.put(setting.record().id(), updated);
             applyActionSettings(setting.record().id(), updated);
             save();
@@ -381,12 +396,70 @@ public final class NpcExtension implements LobbyExtension {
             Material material = Material.fromKey(itemId);
             if (material == null) { player.sendMessage(Component.text("找不到物品：「" + itemId + "」。请使用 minecraft:stick 这样的物品 ID。")); return; }
             NpcActionSettings old = this.actionSettings.getOrDefault(setting.record().id(), NpcActionSettings.DEFAULT);
-            NpcActionSettings updated = new NpcActionSettings(old.lookAtPlayers(), old.lookRange(), old.pose(), itemId);
+            NpcActionSettings updated = new NpcActionSettings(old.lookAtPlayers(), old.lookRange(), old.pose(), itemId, old.interactionType(), old.interactionValue(), old.interactionPermission(), old.cooldownSeconds());
             this.actionSettings.put(setting.record().id(), updated);
             applyActionSettings(setting.record().id(), updated);
             save();
             player.sendMessage(Component.text(itemId.equals("minecraft:air") ? "已清空 NPC 手持物品。" : "已设置 NPC「" + setting.record().name() + "」手持 " + itemId + "。"));
         }, ArgumentType.Literal("item"), target);
+
+        root.addSyntax((sender, context) -> {
+            Player player = requireAuthorized(sender);
+            if (player == null) return;
+            NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
+            if (setting == null) { player.sendMessage(Component.text("用法：/npc action <NPC名称> <none|message|command|transfer> [内容]")); return; }
+            String raw = setting.value();
+            int separator = raw.indexOf(' ');
+            String type = (separator < 0 ? raw : raw.substring(0, separator)).toLowerCase(java.util.Locale.ROOT);
+            String value = separator < 0 ? "" : raw.substring(separator + 1).trim();
+            if (!java.util.Set.of("none", "message", "command", "transfer").contains(type)) {
+                player.sendMessage(Component.text("动作类型仅支持 none、message、command 或 transfer。")); return;
+            }
+            if (!type.equals("none") && value.isBlank()) {
+                player.sendMessage(Component.text("该动作类型需要填写内容。")); return;
+            }
+            if (type.equals("none")) value = "";
+            if (type.equals("message") && value.length() > 256) { player.sendMessage(Component.text("对话内容最多 256 个字符。")); return; }
+            if (type.equals("command")) {
+                if (value.startsWith("/")) value = value.substring(1);
+                if (value.isBlank() || value.length() > 256) { player.sendMessage(Component.text("命令长度必须为 1 到 256 个字符。")); return; }
+            }
+            if (type.equals("transfer") && !NpcInteractionTargets.validTransferTarget(value)) { player.sendMessage(Component.text("服务器地址格式无效，请使用 host:port，端口范围 1-65535。")); return; }
+            NpcActionSettings old = this.actionSettings.getOrDefault(setting.record().id(), NpcActionSettings.DEFAULT);
+            NpcActionSettings updated = new NpcActionSettings(old.lookAtPlayers(), old.lookRange(), old.pose(), old.heldItem(), type, value, old.interactionPermission(), old.cooldownSeconds());
+            this.actionSettings.put(setting.record().id(), updated);
+            save();
+            player.sendMessage(Component.text("已设置 NPC「" + setting.record().name() + "」的右键动作：" + type + "。"));
+        }, ArgumentType.Literal("action"), target);
+
+        root.addSyntax((sender, context) -> {
+            Player player = requireAuthorized(sender);
+            if (player == null) return;
+            NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
+            if (setting == null) { player.sendMessage(Component.text("用法：/npc actionperm <NPC名称> <权限节点|none>")); return; }
+            String permission = setting.value().equalsIgnoreCase("none") ? null : setting.value();
+            if (permission != null && !permission.matches("[A-Za-z0-9._-]{1,128}")) { player.sendMessage(Component.text("权限节点格式无效。")); return; }
+            NpcActionSettings old = this.actionSettings.getOrDefault(setting.record().id(), NpcActionSettings.DEFAULT);
+            this.actionSettings.put(setting.record().id(), new NpcActionSettings(old.lookAtPlayers(), old.lookRange(), old.pose(), old.heldItem(), old.interactionType(), old.interactionValue(), permission, old.cooldownSeconds()));
+            refreshPermissions();
+            save();
+            player.sendMessage(Component.text(permission == null ? "已取消 NPC「" + setting.record().name() + "」的交互权限限制。" : "已设置 NPC「" + setting.record().name() + "」的交互权限：" + permission));
+        }, ArgumentType.Literal("actionperm"), target);
+
+        root.addSyntax((sender, context) -> {
+            Player player = requireAuthorized(sender);
+            if (player == null) return;
+            NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
+            if (setting == null) { player.sendMessage(Component.text("用法：/npc cooldown <NPC名称> <0-3600秒>")); return; }
+            long seconds;
+            try { seconds = Long.parseLong(setting.value()); } catch (NumberFormatException error) { player.sendMessage(Component.text("冷却时间必须是 0 到 3600 秒。")); return; }
+            if (seconds < 0 || seconds > 3600) { player.sendMessage(Component.text("冷却时间必须是 0 到 3600 秒。")); return; }
+            NpcActionSettings old = this.actionSettings.getOrDefault(setting.record().id(), NpcActionSettings.DEFAULT);
+            this.actionSettings.put(setting.record().id(), new NpcActionSettings(old.lookAtPlayers(), old.lookRange(), old.pose(), old.heldItem(), old.interactionType(), old.interactionValue(), old.interactionPermission(), seconds));
+            this.interactionCooldowns.keySet().removeIf(key -> key.startsWith(setting.record().id() + "|"));
+            save();
+            player.sendMessage(Component.text("已将 NPC「" + setting.record().name() + "」的交互冷却设置为 " + seconds + " 秒。"));
+        }, ArgumentType.Literal("cooldown"), target);
 
         root.addSyntax((sender, context) -> {
             Player player = requireAuthorized(sender);
@@ -399,6 +472,57 @@ public final class NpcExtension implements LobbyExtension {
             living.swingMainHand();
             player.sendMessage(Component.text("已让 NPC「" + record.name() + "」挥手。"));
         }, ArgumentType.Literal("wave"), target);
+    }
+
+    private void handleNpcInteract(PlayerEntityInteractEvent event) {
+        Entity target = event.getTarget();
+        Map.Entry<UUID, Entity> matched = this.entities.entrySet().stream()
+                .filter(entry -> entry.getValue() == target).findFirst().orElse(null);
+        if (matched == null) return;
+        NpcRecord record = this.records.get(matched.getKey());
+        if (record == null) return;
+        Player player = event.getPlayer();
+        if (!player.isOnline() || player.getInstance() != target.getInstance()
+                || target.getDistanceSquared(player) > 36.0) return;
+        NpcActionSettings settings = this.actionSettings.getOrDefault(record.id(), NpcActionSettings.DEFAULT);
+        if (settings.interactionType().equals("none")) return;
+        if (settings.interactionPermission() != null) {
+            PermissionSnapshot permission = this.permissionCache.get(player.getUuid() + "|" + settings.interactionPermission());
+            if (permission == null || System.currentTimeMillis() - permission.checkedAt() >= 15_000) {
+                player.sendMessage(Component.text("正在验证交互权限，请稍后再试。"));
+                return;
+            }
+            if (!permission.allowed()) return;
+        }
+        String cooldownKey = record.id() + "|" + player.getUuid();
+        long now = System.nanoTime();
+        long cooldownNanos = settings.cooldownSeconds() * 1_000_000_000L;
+        Long previous = this.interactionCooldowns.get(cooldownKey);
+        if (cooldownNanos > 0 && previous != null && now - previous < cooldownNanos) return;
+        if (cooldownNanos > 0) this.interactionCooldowns.put(cooldownKey, now);
+        String message = settings.interactionValue().replace("{player}", player.getUsername())
+                .replace("{npc}", record.name());
+        switch (settings.interactionType()) {
+            case "message" -> player.sendMessage(Component.text(message));
+            case "command" -> {
+                String command = settings.interactionValue().replace("{player}", player.getUsername())
+                        .replace("{npc}", quoteCommandArgument(record.name()));
+                MinecraftServer.getCommandManager().executeServerCommand(command);
+            }
+            case "transfer" -> {
+                String targetAddress = settings.interactionValue();
+                int separator = targetAddress.lastIndexOf(':');
+                String host = targetAddress.substring(0, separator);
+                if (host.startsWith("[") && host.endsWith("]")) host = host.substring(1, host.length() - 1);
+                int port = Integer.parseInt(targetAddress.substring(separator + 1));
+                player.sendPacket(new TransferPacket(host, port));
+            }
+            default -> { }
+        }
+    }
+
+    private static String quoteCommandArgument(String value) {
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
     private void applyActionSettings(UUID id, NpcActionSettings settings) {
@@ -704,7 +828,22 @@ public final class NpcExtension implements LobbyExtension {
                 if (!pose.equals("standing") && !pose.equals("sitting")) pose = "standing";
                 String heldItem = value.getOrDefault("heldItem", "minecraft:air");
                 if (Material.fromKey(heldItem) == null) heldItem = "minecraft:air";
-                this.actionSettings.put(entry.getKey(), new NpcActionSettings(lookAtPlayers, lookRange, pose, heldItem));
+                String interactionType = value.getOrDefault("interactionType", "none").toLowerCase(java.util.Locale.ROOT);
+                if (!java.util.Set.of("none", "message", "command", "transfer").contains(interactionType)) interactionType = "none";
+                String interactionValue = value.getOrDefault("interactionValue", "");
+                if ((interactionType.equals("none") && !interactionValue.isEmpty())
+                        || (!interactionType.equals("none") && interactionValue.isBlank())
+                        || interactionValue.length() > 256
+                        || (interactionType.equals("transfer") && !NpcInteractionTargets.validTransferTarget(interactionValue))) {
+                    interactionType = "none";
+                    interactionValue = "";
+                }
+                String interactionPermission = value.get("interactionPermission");
+                if (interactionPermission != null && !interactionPermission.matches("[A-Za-z0-9._-]{1,128}")) interactionPermission = null;
+                long cooldownSeconds;
+                try { cooldownSeconds = Long.parseLong(value.getOrDefault("cooldownSeconds", "0")); } catch (NumberFormatException error) { cooldownSeconds = 0; }
+                if (cooldownSeconds < 0 || cooldownSeconds > 3600) cooldownSeconds = 0;
+                this.actionSettings.put(entry.getKey(), new NpcActionSettings(lookAtPlayers, lookRange, pose, heldItem, interactionType, interactionValue, interactionPermission, cooldownSeconds));
             } catch (RuntimeException error) {
                 System.err.println(PREFIX + "Ignoring malformed NPC " + entry.getKey() + ": " + error.getMessage());
             }
@@ -733,6 +872,10 @@ public final class NpcExtension implements LobbyExtension {
             properties.setProperty(prefix + "lookRange", Double.toString(actions.lookRange()));
             properties.setProperty(prefix + "pose", actions.pose());
             properties.setProperty(prefix + "heldItem", actions.heldItem());
+            properties.setProperty(prefix + "interactionType", actions.interactionType());
+            properties.setProperty(prefix + "interactionValue", actions.interactionValue());
+            if (actions.interactionPermission() != null) properties.setProperty(prefix + "interactionPermission", actions.interactionPermission());
+            properties.setProperty(prefix + "cooldownSeconds", Long.toString(actions.cooldownSeconds()));
         });
         try {
             Files.createDirectories(this.dataFile.getParent());
@@ -796,8 +939,10 @@ public final class NpcExtension implements LobbyExtension {
                              String skinUrl, String textureValue, String textureSignature) { }
 
     private record NpcSetting(NpcRecord record, String value) { }
-    private record NpcActionSettings(boolean lookAtPlayers, double lookRange, String pose, String heldItem) {
-        private static final NpcActionSettings DEFAULT = new NpcActionSettings(false, 8, "standing", "minecraft:air");
+    private record NpcActionSettings(boolean lookAtPlayers, double lookRange, String pose, String heldItem,
+                                     String interactionType, String interactionValue,
+                                     String interactionPermission, long cooldownSeconds) {
+        private static final NpcActionSettings DEFAULT = new NpcActionSettings(false, 8, "standing", "minecraft:air", "none", "", null, 0);
     }
     private record PermissionSnapshot(boolean allowed, long checkedAt) { }
 
@@ -872,21 +1017,26 @@ public final class NpcExtension implements LobbyExtension {
 
     private void refreshPermissions() {
         for (NpcRecord record : this.records.values()) {
-            if (record.permission() == null) continue;
-            for (Player player : MinecraftServer.getConnectionManager().getOnlinePlayers()) {
-                String key = player.getUuid() + "|" + record.permission();
-                PermissionSnapshot snapshot = this.permissionCache.get(key);
-                if (snapshot != null && System.currentTimeMillis() - snapshot.checkedAt() < 10_000) continue;
-                if (!this.pendingPermissionChecks.add(key)) continue;
-                CompletableFuture.runAsync(() -> {
-                    boolean allowed = this.bridge.hasPermission(player.getUsername(), record.permission());
-                    this.permissionCache.put(key, new PermissionSnapshot(allowed, System.currentTimeMillis()));
-                    this.pendingPermissionChecks.remove(key);
-                    MinecraftServer.getSchedulerManager().scheduleNextTick(() -> {
-                        NpcRecord current = this.records.get(record.id());
-                        if (current != null) applyViewableRule(current);
+            NpcActionSettings actions = this.actionSettings.getOrDefault(record.id(), NpcActionSettings.DEFAULT);
+            java.util.Set<String> permissions = new java.util.HashSet<>();
+            if (record.permission() != null) permissions.add(record.permission());
+            if (actions.interactionPermission() != null) permissions.add(actions.interactionPermission());
+            for (String permissionNode : permissions) {
+                for (Player player : MinecraftServer.getConnectionManager().getOnlinePlayers()) {
+                    String key = player.getUuid() + "|" + permissionNode;
+                    PermissionSnapshot snapshot = this.permissionCache.get(key);
+                    if (snapshot != null && System.currentTimeMillis() - snapshot.checkedAt() < 10_000) continue;
+                    if (!this.pendingPermissionChecks.add(key)) continue;
+                    CompletableFuture.runAsync(() -> {
+                        boolean allowed = this.bridge.hasPermission(player.getUsername(), permissionNode);
+                        this.permissionCache.put(key, new PermissionSnapshot(allowed, System.currentTimeMillis()));
+                        this.pendingPermissionChecks.remove(key);
+                        MinecraftServer.getSchedulerManager().scheduleNextTick(() -> {
+                            NpcRecord current = this.records.get(record.id());
+                            if (current != null) applyViewableRule(current);
+                        });
                     });
-                });
+                }
             }
         }
     }
