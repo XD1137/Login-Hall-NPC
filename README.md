@@ -25,7 +25,13 @@ gradle clean build
 
 将 JAR 放入 `plugins/Login-Hall/extensions/Login-Hall-NPC.jar`。
 
-同时确保 NekoGate LobbyBridge 已安装并生成 `plugins/NekoGate/lobby-bridge.properties`。
+同时确保 NekoGate LobbyBridge 已安装并生成 `plugins/NekoGate/lobby-bridge.properties`。NPC 扩展默认从该路径读取桥接凭据；如果运行环境使用自定义路径，可通过 JVM 参数覆盖：
+
+```text
+-Dnekogate.lobbyBridge.config=/absolute/path/to/lobby-bridge.properties
+```
+
+该参数必须在启动 Login-Hall 所在的 Java 进程时设置。
 
 ## 命令
 
