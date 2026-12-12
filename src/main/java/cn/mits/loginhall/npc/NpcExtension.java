@@ -424,7 +424,7 @@ public final class NpcExtension implements LobbyExtension {
                 if (value.startsWith("/")) value = value.substring(1);
                 if (value.isBlank() || value.length() > 256) { player.sendMessage(Component.text("命令长度必须为 1 到 256 个字符。")); return; }
             }
-            if (type.equals("transfer") && !validTransferTarget(value)) { player.sendMessage(Component.text("服务器地址格式无效，请使用 host:port，端口范围 1-65535。")); return; }
+            if (type.equals("transfer") && !NpcInteractionTargets.validTransferTarget(value)) { player.sendMessage(Component.text("服务器地址格式无效，请使用 host:port，端口范围 1-65535。")); return; }
             NpcActionSettings old = this.actionSettings.getOrDefault(setting.record().id(), NpcActionSettings.DEFAULT);
             NpcActionSettings updated = new NpcActionSettings(old.lookAtPlayers(), old.lookRange(), old.pose(), old.heldItem(), type, value, old.interactionPermission(), old.cooldownSeconds());
             this.actionSettings.put(setting.record().id(), updated);
@@ -472,17 +472,6 @@ public final class NpcExtension implements LobbyExtension {
             living.swingMainHand();
             player.sendMessage(Component.text("已让 NPC「" + record.name() + "」挥手。"));
         }, ArgumentType.Literal("wave"), target);
-    }
-
-    static boolean validTransferTarget(String value) {
-        if (value == null || value.isBlank() || value.length() > 256 || value.chars().anyMatch(Character::isWhitespace)) return false;
-        int separator = value.lastIndexOf(':');
-        if (separator <= 0 || separator == value.length() - 1) return false;
-        String host = value.substring(0, separator);
-        if (host.startsWith("[") && host.endsWith("]")) host = host.substring(1, host.length() - 1);
-        if (host.isBlank() || host.contains("/") || host.contains("@")) return false;
-        try { int port = Integer.parseInt(value.substring(separator + 1)); return port >= 1 && port <= 65535; }
-        catch (NumberFormatException error) { return false; }
     }
 
     private void handleNpcInteract(PlayerEntityInteractEvent event) {
@@ -845,7 +834,7 @@ public final class NpcExtension implements LobbyExtension {
                 if ((interactionType.equals("none") && !interactionValue.isEmpty())
                         || (!interactionType.equals("none") && interactionValue.isBlank())
                         || interactionValue.length() > 256
-                        || (interactionType.equals("transfer") && !validTransferTarget(interactionValue))) {
+                        || (interactionType.equals("transfer") && !NpcInteractionTargets.validTransferTarget(interactionValue))) {
                     interactionType = "none";
                     interactionValue = "";
                 }
