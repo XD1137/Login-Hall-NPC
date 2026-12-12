@@ -23,6 +23,7 @@ import net.minestom.server.network.player.ResolvableProfile;
 import net.minestom.server.network.player.GameProfile;
 import net.minestom.server.item.ItemStack;
 import net.minestom.server.item.Material;
+import net.minestom.server.network.packet.server.play.SetPassengersPacket;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -426,7 +427,7 @@ public final class NpcExtension implements LobbyExtension {
         Entity mannequin = this.entities.get(id);
         if (mannequin == null || mannequin.getInstance() == null || this.poseSeats.containsKey(id)) return;
 
-        Entity seat = new Entity(EntityType.ARMOR_STAND);
+        Entity seat = new SittingSeat();
         ArmorStandMeta meta = (ArmorStandMeta) seat.getEntityMeta();
         meta.setMarker(true);
         seat.setInvisible(true);
@@ -538,7 +539,7 @@ public final class NpcExtension implements LobbyExtension {
     }
 
     private void spawn(NpcRecord record, Instance instance) {
-        LivingEntity mannequin = new LivingEntity(EntityType.MANNEQUIN);
+        LivingEntity mannequin = new SittingMannequin();
         MannequinMeta meta = (MannequinMeta) mannequin.getEntityMeta();
         meta.setProfile(record.skinUrl() != null && record.textureValue() != null
                 ? textureProfile(record.textureValue(), record.textureSignature()) : profile(record.skinUsername()));
@@ -701,6 +702,48 @@ public final class NpcExtension implements LobbyExtension {
 
     private static String shortId(UUID id) {
         return id.toString().substring(0, 8);
+    }
+
+    /**
+     * Minestom can make a passenger visible before its vehicle (or vice versa).
+     * In that case the normal EntityView chain may not resend the passenger link
+     * to a newly tracking client. Re-send the link whenever either half becomes
+     * visible, but only after both entities have spawned for that viewer.
+     */
+    private static void synchronizeVisiblePassengers(Entity vehicle, Player viewer) {
+        if (!vehicle.isViewer(viewer)) return;
+        List<Integer> visiblePassengers = vehicle.getPassengers().stream()
+                .filter(passenger -> passenger.isViewer(viewer))
+                .map(Entity::getEntityId)
+                .toList();
+        if (!visiblePassengers.isEmpty()) {
+            viewer.sendPacket(new SetPassengersPacket(vehicle.getEntityId(), visiblePassengers));
+        }
+    }
+
+    private static final class SittingSeat extends Entity {
+        private SittingSeat() {
+            super(EntityType.ARMOR_STAND);
+        }
+
+        @Override
+        public void updateNewViewer(Player player) {
+            super.updateNewViewer(player);
+            synchronizeVisiblePassengers(this, player);
+        }
+    }
+
+    private static final class SittingMannequin extends LivingEntity {
+        private SittingMannequin() {
+            super(EntityType.MANNEQUIN);
+        }
+
+        @Override
+        public void updateNewViewer(Player player) {
+            super.updateNewViewer(player);
+            Entity vehicle = getVehicle();
+            if (vehicle != null) synchronizeVisiblePassengers(vehicle, player);
+        }
     }
 
     private record NpcRecord(UUID id, String name, Pos position, String description,
