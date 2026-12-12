@@ -62,3 +62,21 @@ URL 皮肤通过 MineSkin API 生成 Minecraft 官方客户端可识别的签名
 ## 数据
 
 NPC 数据保存在 `plugins/Login-Hall-NPC/npcs.properties`。URL、生成后的纹理值和签名、多行说明、可见距离及可见权限都会持久化；多行说明由独立 Text Display 实体逐行渲染；自动注视、姿态和手持物品也会持久化；旧数据会自动兼容。权限检查通过异步缓存执行，不会在实体可见性判断中同步等待 LobbyBridge。请勿在大厅运行时手动编辑该文件。
+
+
+## Build
+
+Publish the Login-Hall SPI API 1.1.0 artifact to Maven local from the current `Login-Hall` checkout:
+
+```sh
+gradle -p ../Login-Hall publishToMavenLocal
+```
+
+Then build this extension:
+
+```sh
+gradle clean build
+```
+
+The extension compiles against `cn.mits:login-hall-api:1.1.0`; the parent Login-Hall classloader supplies the API at runtime, and the API classes are not bundled in this JAR.
+
