@@ -9,7 +9,7 @@ class NpcInteractionTest {
 
     @Test
     void acceptsHostAndPortTargets() {
-        assertTrue(NpcExtension.validTransferTarget("127.0.0.1:25565"));
+        assertTrue(NpcInteractionTargets.validTransferTarget("127.0.0.1:25565"));
         assertTrue(NpcExtension.validTransferTarget("play.example.net:25566"));
         assertTrue(NpcExtension.validTransferTarget("[::1]:25565"));
     }
