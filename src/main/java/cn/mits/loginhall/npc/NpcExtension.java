@@ -779,8 +779,17 @@ public final class NpcExtension implements LobbyExtension {
     }
 
     private static final class SittingMannequin extends LivingEntity {
+        // The MANNEQUIN entity type exposes its standing eye height even while
+        // EntityPose.SITTING is active. The sitting model's eye line is lower.
+        private static final double SITTING_EYE_HEIGHT = 1.27;
+
         private SittingMannequin() {
             super(EntityType.MANNEQUIN);
+        }
+
+        @Override
+        public double getEyeHeight() {
+            return getPose() == EntityPose.SITTING ? SITTING_EYE_HEIGHT : super.getEyeHeight();
         }
 
         @Override
