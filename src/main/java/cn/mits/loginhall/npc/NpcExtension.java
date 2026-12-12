@@ -418,6 +418,7 @@ public final class NpcExtension implements LobbyExtension {
             if (!type.equals("none") && value.isBlank()) {
                 player.sendMessage(Component.text("该动作类型需要填写内容。")); return;
             }
+            if (type.equals("none")) value = "";
             if (type.equals("message") && value.length() > 256) { player.sendMessage(Component.text("对话内容最多 256 个字符。")); return; }
             if (type.equals("command")) {
                 if (value.startsWith("/")) value = value.substring(1);
@@ -474,7 +475,7 @@ public final class NpcExtension implements LobbyExtension {
     }
 
     static boolean validTransferTarget(String value) {
-        if (value == null || value.isBlank() || value.length() > 300 || value.chars().anyMatch(Character::isWhitespace)) return false;
+        if (value == null || value.isBlank() || value.length() > 256 || value.chars().anyMatch(Character::isWhitespace)) return false;
         int separator = value.lastIndexOf(':');
         if (separator <= 0 || separator == value.length() - 1) return false;
         String host = value.substring(0, separator);
@@ -841,7 +842,13 @@ public final class NpcExtension implements LobbyExtension {
                 String interactionType = value.getOrDefault("interactionType", "none").toLowerCase(java.util.Locale.ROOT);
                 if (!java.util.Set.of("none", "message", "command", "transfer").contains(interactionType)) interactionType = "none";
                 String interactionValue = value.getOrDefault("interactionValue", "");
-                if (interactionValue.length() > 256 || (interactionType.equals("transfer") && !validTransferTarget(interactionValue))) { interactionType = "none"; interactionValue = ""; }
+                if ((interactionType.equals("none") && !interactionValue.isEmpty())
+                        || (!interactionType.equals("none") && interactionValue.isBlank())
+                        || interactionValue.length() > 256
+                        || (interactionType.equals("transfer") && !validTransferTarget(interactionValue))) {
+                    interactionType = "none";
+                    interactionValue = "";
+                }
                 String interactionPermission = value.get("interactionPermission");
                 if (interactionPermission != null && !interactionPermission.matches("[A-Za-z0-9._-]{1,128}")) interactionPermission = null;
                 long cooldownSeconds;
