@@ -3,9 +3,17 @@ plugins { id 'java' }
 group = 'cn.mits'
 version = '1.1.0'
 
-repositories { mavenCentral() }
+repositories {
+    mavenLocal()
+    mavenCentral()
+}
 
 dependencies {
+    // Published by Login-Hall; the embedded host supplies this SPI at runtime.
+    compileOnly('cn.mits:login-hall-api:1.1.0')
+    testRuntimeOnly('cn.mits:login-hall-api:1.1.0')
+    testImplementation('org.junit.jupiter:junit-jupiter:5.11.4')
+    testRuntimeOnly('org.junit.platform:junit-platform-launcher:1.11.4')
     // Login-Hall supplies Minestom at runtime; Gson is bundled for MineSkin API responses.
     compileOnly('net.minestom:minestom:2026.05.17-1.21.11')
     implementation('com.google.code.gson:gson:2.13.2')
@@ -13,6 +21,10 @@ dependencies {
 
 java {
     toolchain { languageVersion = JavaLanguageVersion.of(25) }
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
 
 tasks.withType(JavaCompile).configureEach {
