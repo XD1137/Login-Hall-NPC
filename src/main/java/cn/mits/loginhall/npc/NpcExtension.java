@@ -503,9 +503,21 @@ public final class NpcExtension implements LobbyExtension {
             }
             if (nearest == null) continue;
             double dx = nearest.getPosition().x() - entity.getPosition().x();
+            double dy = nearest.getPosition().y() - entity.getPosition().y();
             double dz = nearest.getPosition().z() - entity.getPosition().z();
-            float yaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
-            entity.setView(yaw, entity.getPosition().pitch());
+            double horizontalDistance = Math.hypot(dx, dz);
+
+            // Minecraft pitch is negative when looking up and positive when looking down.
+            // The player and mannequin eye-height offsets approximately cancel, so the
+            // vertical difference between their feet positions gives the required angle.
+            float pitch = (float) -Math.toDegrees(Math.atan2(dy, horizontalDistance));
+            pitch = Math.max(-90.0f, Math.min(90.0f, pitch));
+
+            float yaw = entity.getPosition().yaw();
+            if (horizontalDistance > 1.0E-6) {
+                yaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
+            }
+            entity.setView(yaw, pitch);
         }
     }
 
