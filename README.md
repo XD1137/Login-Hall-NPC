@@ -76,7 +76,7 @@ URL 皮肤通过 MineSkin API 生成 Minecraft 官方客户端可识别的签名
 
 ## 数据
 
-NPC 数据保存在 `plugins/Login-Hall-NPC/npcs.properties`。URL、生成后的纹理值和签名、多行说明、可见距离及可见权限都会持久化；多行说明由独立 Text Display 实体逐行渲染；自动注视、姿态和手持物品也会持久化；旧数据会自动兼容。权限检查通过异步缓存执行，不会在实体可见性判断中同步等待 LobbyBridge。请勿在大厅运行时手动编辑该文件。
+NPC 数据保存在 `plugins/Login-Hall-NPC/npcs.properties`。URL、生成后的纹理值和签名、多行说明、可见距离及可见权限都会持久化；多行说明由独立 Text Display 实体逐行渲染；自动注视、姿态、手持物品、右键动作、动作权限和冷却时间也会持久化；旧数据会自动兼容。权限检查通过异步缓存执行，不会在实体可见性判断或交互事件中同步等待 LobbyBridge。请勿在大厅运行时手动编辑该文件。
 
 
 ## Build
