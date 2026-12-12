@@ -14,6 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: XD1137/Login-Hall
+          ref: fix/ecosystem-audit-2026-12
+          path: Login-Hall
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -21,4 +26,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.1.0'
+      - name: Publish Login-Hall API
+        run: gradle -p Login-Hall publishToMavenLocal
       - run: gradle clean build
