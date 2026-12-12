@@ -64,6 +64,7 @@ public final class NpcExtension implements LobbyExtension {
 
     @Override
     public void onEnable() throws Exception {
+        LobbyApiCompatibility.verify();
         this.lobbyInstance = MinecraftServer.getInstanceManager().getInstances().stream()
                 .filter(InstanceContainer.class::isInstance)
                 .findFirst().orElseThrow(() -> new IllegalStateException(
