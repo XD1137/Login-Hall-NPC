@@ -168,7 +168,7 @@ public final class NpcExtension implements LobbyExtension {
             if (description != null) description.forEach(Entity::remove);
             this.entityInstances.remove(record.id());
             this.actionSettings.remove(record.id());
-            this.interactionCooldowns.keySet().removeIf(key -> key.startsWith(record.id() + "|"));
+            this.interactionCooldowns.keySet().removeIf(cooldownKey -> cooldownKey.startsWith(record.id() + "|"));
             save();
             player.sendMessage(Component.text("已移除 NPC「" + record.name() + "」。"));
         }, ArgumentType.Literal("remove"), target);
