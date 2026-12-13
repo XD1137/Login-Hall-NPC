@@ -628,13 +628,21 @@ public final class NpcExtension implements LobbyExtension {
                 }
             }
             if (nearest == null) continue;
-            double dx = nearest.getPosition().x() - entity.getPosition().x();
-            double dz = nearest.getPosition().z() - entity.getPosition().z();
+            // A mounted mannequin's server-side position includes Minestom's passenger
+            // offset. The seat remains at the NPC's configured anchor, so use it as
+            // the sitting model's visual origin when calculating the look direction.
+            Entity seat = this.poseSeats.get(entry.getKey());
+            boolean sittingPassenger = seat != null && entity.getVehicle() == seat;
+            Pos lookOrigin = sittingPassenger ? seat.getPosition() : entity.getPosition();
+
+            double dx = nearest.getPosition().x() - lookOrigin.x();
+            double dz = nearest.getPosition().z() - lookOrigin.z();
             double horizontalDistance = Math.hypot(dx, dz);
 
-            // Aim from the mannequin's eyes to the player's eyes. This also accounts
-            // for the mannequin's reduced eye height while it is sitting.
-            double sourceEyeY = entity.getPosition().y() + entity.getEyeHeight();
+            // Aim from the rendered model's eye line to the player's eyes. Do not
+            // include the passenger offset in the sitting mannequin's eye origin.
+            double sourceEyeY = lookOrigin.y()
+                    + (sittingPassenger ? SittingMannequin.SITTING_EYE_HEIGHT : entity.getEyeHeight());
             double targetEyeY = nearest.getPosition().y() + nearest.getEyeHeight();
             double dy = targetEyeY - sourceEyeY;
 
@@ -642,7 +650,7 @@ public final class NpcExtension implements LobbyExtension {
             float pitch = (float) -Math.toDegrees(Math.atan2(dy, horizontalDistance));
             pitch = Math.max(-90.0f, Math.min(90.0f, pitch));
 
-            float yaw = entity.getPosition().yaw();
+            float yaw = lookOrigin.yaw();
             if (horizontalDistance > 1.0E-6) {
                 yaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
             }
@@ -650,8 +658,7 @@ public final class NpcExtension implements LobbyExtension {
             // Minestom derives a passenger's rotation from its vehicle when the
             // vehicle position is refreshed. Keep both rotations aligned so the
             // sitting mannequin does not snap back to the seat's stale rotation.
-            Entity seat = this.poseSeats.get(entry.getKey());
-            if (seat != null && entity.getVehicle() == seat) {
+            if (sittingPassenger) {
                 seat.setView(yaw, pitch);
                 entity.setView(yaw, pitch);
                 synchronizeSittingLook(entity);
