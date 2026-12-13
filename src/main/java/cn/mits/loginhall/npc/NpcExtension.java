@@ -565,8 +565,8 @@ public final class NpcExtension implements LobbyExtension {
         // Minestom moves a passenger to vehiclePosition + passengerOffset when
         // addPassenger is called. Place the seat below the mannequin by that exact
         // offset so mounting does not lift the NPC above its saved world position.
-        Pos seatPosition = mannequin.getPosition().sub(
-                EntityUtils.getPassengerPositionOffset(seat, mannequin, 0));
+        double passengerHeightOffset = EntityUtils.getPassengerHeightOffset(seat, mannequin);
+        Pos seatPosition = mannequin.getPosition().sub(0, passengerHeightOffset, 0);
         seat.setInstance(mannequin.getInstance(), seatPosition).whenComplete((ignored, error) -> {
             if (error != null) {
                 this.poseSeats.remove(id, seat);
