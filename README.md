@@ -52,7 +52,7 @@ gradle clean build
 - `/npc pose <NPC名称> <standing|sitting>`：切换站立或坐下姿态。
 - `/npc wave <NPC名称>`：播放挥手动作。
 - `/npc item <NPC名称> <物品ID|none>`：设置主手物品，例如 `minecraft:stick`；`none` 清空手持物品。
-- `/npc action <NPC名称> <none|message|command|transfer> [内容]`：设置右键动作。支持向点击者发送对话、以服务端身份执行命令，或发送 Transfer Packet 切换服务器。
+- `/npc action <NPC名称> <none|message|command|transfer|start> [内容]`：设置右键动作。`start` 通过 Login-Hall 内部转服流程进入游戏后端；`transfer` 仍是原生 Transfer Packet。
 - `/npc actionperm <NPC名称> <权限节点|none>`：限制谁可以触发该 NPC 的右键动作；权限通过 NekoGate LobbyBridge 异步检查。
 - `/npc cooldown <NPC名称> <0-3600秒>`：设置每名玩家对该 NPC 的独立触发冷却时间，默认 0（不限制）。
 
@@ -63,7 +63,7 @@ NPC 名称可包含空格；URL 模式中的 `url` 是固定关键字。图片 U
 ```text
 /npc action 欢迎 message 欢迎来到时光墟，{player}！
 /npc action 向导 command say {player} 正在与大厅向导交谈
-/npc action 主城入口 transfer 127.0.0.1:25566
+/npc action 主城入口 start
 /npc actionperm 主城入口 lobby.enter
 /npc cooldown 主城入口 3
 ```
