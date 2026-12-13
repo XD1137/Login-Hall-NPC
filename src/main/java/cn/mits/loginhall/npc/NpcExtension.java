@@ -26,6 +26,7 @@ import net.minestom.server.item.Material;
 import net.minestom.server.network.packet.server.play.SetPassengersPacket;
 import net.minestom.server.network.packet.server.play.EntityRotationPacket;
 import net.minestom.server.network.packet.server.play.EntityHeadLookPacket;
+import net.minestom.server.utils.entity.EntityUtils;
 import net.minestom.server.network.packet.server.common.TransferPacket;
 import net.minestom.server.event.Event;
 import net.minestom.server.event.EventNode;
@@ -561,7 +562,12 @@ public final class NpcExtension implements LobbyExtension {
         seat.setHasPhysics(false);
         this.poseSeats.put(id, seat);
 
-        seat.setInstance(mannequin.getInstance(), mannequin.getPosition()).whenComplete((ignored, error) -> {
+        // Minestom moves a passenger to vehiclePosition + passengerOffset when
+        // addPassenger is called. Place the seat below the mannequin by that exact
+        // offset so mounting does not lift the NPC above its saved world position.
+        Pos seatPosition = mannequin.getPosition().sub(
+                EntityUtils.getPassengerPositionOffset(seat, mannequin, 0));
+        seat.setInstance(mannequin.getInstance(), seatPosition).whenComplete((ignored, error) -> {
             if (error != null) {
                 this.poseSeats.remove(id, seat);
                 System.err.println(PREFIX + "Failed to create sitting seat for NPC " + id + ": " + error);
