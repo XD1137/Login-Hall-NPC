@@ -1,6 +1,7 @@
 package cn.mits.loginhall.npc;
 
 import cn.mits.loginhall.api.LobbyExtension;
+import cn.mits.loginhall.api.LobbyExtensionContext;
 import net.kyori.adventure.text.Component;
 import net.minestom.server.MinecraftServer;
 import net.minestom.server.command.CommandSender;
@@ -54,6 +55,7 @@ public final class NpcExtension implements LobbyExtension {
 
     private final Path dataFile = Path.of("plugins", "Login-Hall-NPC", "npcs.properties");
     private final BridgeClient bridge = new BridgeClient();
+    private volatile LobbyExtensionContext lobbyContext;
     private final MineSkinClient mineSkin = new MineSkinClient();
     private final Map<UUID, String> pendingSkinUrls = new ConcurrentHashMap<>();
     private final Map<UUID, NpcRecord> records = new ConcurrentHashMap<>();
@@ -70,6 +72,12 @@ public final class NpcExtension implements LobbyExtension {
     private Task lookAtTask;
     private Instance lobbyInstance;
     private Command command;
+
+    @Override
+    public void onEnable(LobbyExtensionContext context) throws Exception {
+        this.lobbyContext = context;
+        onEnable();
+    }
 
     @Override
     public void onEnable() throws Exception {
@@ -104,6 +112,7 @@ public final class NpcExtension implements LobbyExtension {
             this.interactionNode = null;
         }
         this.interactionCooldowns.clear();
+        this.lobbyContext = null;
         this.poseSeats.values().forEach(Entity::remove);
         this.poseSeats.clear();
         this.entities.values().forEach(Entity::remove);
@@ -407,18 +416,18 @@ public final class NpcExtension implements LobbyExtension {
             Player player = requireAuthorized(sender);
             if (player == null) return;
             NpcSetting setting = findSetting(String.join(" ", context.get(target)).trim());
-            if (setting == null) { player.sendMessage(Component.text("用法：/npc action <NPC名称> <none|message|command|transfer> [内容]")); return; }
+            if (setting == null) { player.sendMessage(Component.text("用法：/npc action <NPC名称> <none|message|command|transfer|start> [内容]")); return; }
             String raw = setting.value();
             int separator = raw.indexOf(' ');
             String type = (separator < 0 ? raw : raw.substring(0, separator)).toLowerCase(java.util.Locale.ROOT);
             String value = separator < 0 ? "" : raw.substring(separator + 1).trim();
-            if (!java.util.Set.of("none", "message", "command", "transfer").contains(type)) {
-                player.sendMessage(Component.text("动作类型仅支持 none、message、command 或 transfer。")); return;
+            if (!java.util.Set.of("none", "message", "command", "transfer", "start").contains(type)) {
+                player.sendMessage(Component.text("动作类型仅支持 none、message、command、transfer 或 start。")); return;
             }
-            if (!type.equals("none") && value.isBlank()) {
+            if (java.util.Set.of("message", "command", "transfer").contains(type) && value.isBlank()) {
                 player.sendMessage(Component.text("该动作类型需要填写内容。")); return;
             }
-            if (type.equals("none")) value = "";
+            if (type.equals("none") || type.equals("start")) value = "";
             if (type.equals("message") && value.length() > 256) { player.sendMessage(Component.text("对话内容最多 256 个字符。")); return; }
             if (type.equals("command")) {
                 if (value.startsWith("/")) value = value.substring(1);
@@ -508,6 +517,12 @@ public final class NpcExtension implements LobbyExtension {
                 String command = settings.interactionValue().replace("{player}", player.getUsername())
                         .replace("{npc}", quoteCommandArgument(record.name()));
                 MinecraftServer.getCommandManager().executeServerCommand(command);
+            }
+            case "start" -> {
+                LobbyExtensionContext context = this.lobbyContext;
+                if (context == null || !context.transferToGame(player.getUuid())) {
+                    player.sendMessage(Component.text("无法启动转服：当前玩家没有可用的大厅代理连接。"));
+                }
             }
             case "transfer" -> {
                 String targetAddress = settings.interactionValue();
@@ -836,10 +851,10 @@ public final class NpcExtension implements LobbyExtension {
                 String heldItem = value.getOrDefault("heldItem", "minecraft:air");
                 if (Material.fromKey(heldItem) == null) heldItem = "minecraft:air";
                 String interactionType = value.getOrDefault("interactionType", "none").toLowerCase(java.util.Locale.ROOT);
-                if (!java.util.Set.of("none", "message", "command", "transfer").contains(interactionType)) interactionType = "none";
+                if (!java.util.Set.of("none", "message", "command", "transfer", "start").contains(interactionType)) interactionType = "none";
                 String interactionValue = value.getOrDefault("interactionValue", "");
-                if ((interactionType.equals("none") && !interactionValue.isEmpty())
-                        || (!interactionType.equals("none") && interactionValue.isBlank())
+                if ((java.util.Set.of("none", "start").contains(interactionType) && !interactionValue.isEmpty())
+                        || (java.util.Set.of("message", "command", "transfer").contains(interactionType) && interactionValue.isBlank())
                         || interactionValue.length() > 256
                         || (interactionType.equals("transfer") && !NpcInteractionTargets.validTransferTarget(interactionValue))) {
                     interactionType = "none";
